@@ -1,0 +1,23 @@
+{
+  "name": "qingzhou-inventory",
+  "version": "1.0.0",
+  "private": true,
+  "description": "轻舟进销存 · 支持三端同步、语音开单与拍照记账的轻量进销存系统",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run build && node --disable-warning=ExperimentalWarning server/index.js",
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "build": "vite build",
+    "preview": "npm run build && node --disable-warning=ExperimentalWarning server/index.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1167.0",
+    "express": "^4.21.2",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "vite": "^6.0.7"
+  }
+}

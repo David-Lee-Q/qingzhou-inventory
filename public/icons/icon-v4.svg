@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="512" height="512">
+  <defs>
+    <linearGradient id="qzLogoBg" x1="3" y1="1" x2="45" y2="47" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#23c990"/>
+      <stop offset="0.55" stop-color="#0fa873"/>
+      <stop offset="1" stop-color="#087150"/>
+    </linearGradient>
+    <radialGradient id="qzLogoShine" cx="0" cy="0" r="1" gradientTransform="translate(13 7) scale(36)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8ef3cd" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#8ef3cd" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="48" height="48" rx="11.5" fill="url(#qzLogoBg)"/>
+  <rect width="48" height="48" rx="11.5" fill="url(#qzLogoShine)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M13.5 19.4 24 13.7l10.5 5.7v9.2L24 34.3l-10.5-5.7v-9.2Z"/>
+    <path d="m13.5 19.4 10.5 5.8 10.5-5.8M24 25.2v9.1"/>
+    <path d="M32.4 9.5c2.3 1.2 3.9 3.1 4.6 5.6" stroke="#b8f7dd"/>
+  </g>
+</svg>

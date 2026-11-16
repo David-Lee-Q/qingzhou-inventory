@@ -1,0 +1,1192 @@
+import express from 'express'
+import fs from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { parseProductText, runOcr } from './ocr.js'
+import { extractProductFromImages, mergeProductFields, visionConfigured, visionInfo } from './vision.js'
+import { parseVoiceWithAi, voiceAiConfigured, voiceAiInfo } from './voice-ai.js'
+import {
+  startStorageTasks,
+  scheduleCloudSync,
+  storageStatus,
+  createSnapshot,
+  syncCloudNow
+} from './storage.js'
+import {
+  db,
+  ROOT,
+  UPLOAD_DIR,
+  BACKUP_DIR,
+  hashPassword,
+  verifyPassword,
+  getSetting,
+  setSetting,
+  getSettings,
+  makeDocumentNo
+} from './db.js'
+
+const app = express()
+const PORT = Number(process.env.PORT) || 8000
+const BJ = "+8 hours"
+
+app.disable('x-powered-by')
+app.use(express.json({ limit: '12mb' }))
+
+const ok = (res, data) => res.json({ ok: true, data })
+const fail = (res, message, status = 400) => res.status(status).json({ ok: false, message })
+
+function nowISO() {
+  return new Date().toISOString()
+}
+
+function bjDayKey(offset = 0) {
+  return new Date(Date.now() + 8 * 3600000 - offset * 86400000).toISOString().slice(0, 10)
+}
+
+function parseCookies(req) {
+  const header = req.headers.cookie || ''
+  const out = {}
+  header.split(';').forEach((part) => {
+    const idx = part.indexOf('=')
+    if (idx > -1) out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim())
+  })
+  return out
+}
+
+function secret() {
+  return getSetting('auth_secret')
+}
+
+function signToken(user) {
+  const payload = Buffer.from(
+    JSON.stringify({ uid: user.id, exp: Date.now() + 7 * 86400000 })
+  ).toString('base64url')
+  const sig = crypto.createHmac('sha256', secret()).update(payload).digest('base64url')
+  return `${payload}.${sig}`
+}
+
+function verifyToken(token) {
+  if (!token || !token.includes('.')) return null
+  const [payload, sig] = token.split('.')
+  const expected = crypto.createHmac('sha256', secret()).update(payload).digest('base64url')
+  const a = Buffer.from(sig)
+  const b = Buffer.from(expected)
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString())
+    if (!data.exp || data.exp < Date.now()) return null
+    return data
+  } catch {
+    return null
+  }
+}
+
+function currentUser(req) {
+  const token = parseCookies(req).token
+  const data = verifyToken(token)
+  if (!data) return null
+  const user = db
+    .prepare('SELECT id, username, name, role, active, owner_id FROM users WHERE id = ?')
+    .get(data.uid)
+  if (!user || !user.active) return null
+  return user
+}
+
+app.use('/api', (req, res, next) => {
+  if (['/public', '/auth/login', '/auth/state'].includes(req.path)) return next()
+  const user = currentUser(req)
+  if (!user) return fail(res, '登录状态已失效，请重新登录', 401)
+  req.user = user
+  next()
+})
+
+const sseClients = new Set()
+
+function broadcast(scope = 'all') {
+  const payload = `data: ${JSON.stringify({ type: 'refresh', scope, at: Date.now() })}\n\n`
+  for (const res of sseClients) {
+    try {
+      res.write(payload)
+    } catch {
+      sseClients.delete(res)
+    }
+  }
+  scheduleCloudSync(scope)
+}
+
+function adminOnly(req, res, next) {
+  if (req.user.role !== 'admin') return fail(res, '仅管理员可执行此操作', 403)
+  next()
+}
+
+function ownerOf(req) {
+  return Number(req.user?.owner_id) || Number(req.user?.id)
+}
+
+function num(value, fallback = 0) {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : fallback
+}
+
+function money(value) {
+  return +num(value).toFixed(2)
+}
+
+function dayRangeFromQuery(query) {
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(query.to || '') ? query.to : bjDayKey(0)
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(query.from || '') ? query.from : bjDayKey(29)
+  const start = new Date(`${from}T00:00:00+08:00`).toISOString()
+  const end = new Date(`${to}T23:59:59.999+08:00`).toISOString()
+  return { from, to, start, end }
+}
+
+function settingsPayload(ownerId) {
+  const s = getSettings()
+  return {
+    system_name: s.system_name || '轻舟进销存',
+    system_subtitle: s.system_subtitle || '',
+    low_stock_default: s.low_stock_default || '5',
+    categories: db
+      .prepare("SELECT DISTINCT category FROM products WHERE owner_id = ? AND active = 1 AND category <> '' ORDER BY category")
+      .all(ownerId)
+      .map((r) => r.category)
+  }
+}
+
+function parseProductImages(row) {
+  let images = []
+  try {
+    const parsed = JSON.parse(row.images || '[]')
+    if (Array.isArray(parsed)) {
+      images = parsed.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 3)
+    }
+  } catch {
+    images = []
+  }
+  if (!images.length && row.image) images = [row.image]
+  return images
+}
+
+function sanitizeImages(value, fallback = '') {
+  const list = Array.isArray(value) ? value : []
+  const images = list.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 3)
+  if (!images.length && fallback) images.push(String(fallback).trim())
+  return images.slice(0, 3)
+}
+
+function productPublic(row) {
+  const images = parseProductImages(row)
+  const requestedCover = String(row.image || '').trim()
+  return {
+    ...row,
+    images,
+    image: images.includes(requestedCover) ? requestedCover : images[0] || requestedCover || '',
+    stock_value: money(row.stock * row.purchase_price),
+    retail_value: money(row.stock * row.sale_price),
+    low: row.stock <= row.min_stock
+  }
+}
+
+/* ------------------------------ 认证 ------------------------------ */
+
+const loginAttempts = new Map()
+
+app.get('/api/public', (req, res) => {
+  ok(res, getSettings(true))
+})
+
+app.post('/api/auth/login', (req, res) => {
+  const { username, password } = req.body || {}
+  const key = req.ip || 'unknown'
+  const now = Date.now()
+  const attempt = loginAttempts.get(key) || { count: 0, first: now }
+  if (now - attempt.first > 10 * 60000) {
+    attempt.count = 0
+    attempt.first = now
+  }
+  if (attempt.count >= 12) {
+    return fail(res, '尝试次数过多，请稍后再试', 429)
+  }
+
+  const user = db.prepare('SELECT * FROM users WHERE username = ? AND active = 1').get(String(username || '').trim())
+  if (!user || !verifyPassword(password || '', user.password)) {
+    attempt.count += 1
+    loginAttempts.set(key, attempt)
+    return fail(res, '账号或密码不正确', 401)
+  }
+  loginAttempts.delete(key)
+  const token = signToken(user)
+  res.cookie('token', token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    maxAge: 7 * 86400000,
+    path: '/'
+  })
+  ok(res, { id: user.id, username: user.username, name: user.name, role: user.role })
+})
+
+app.post('/api/auth/logout', (req, res) => {
+  res.clearCookie('token', { path: '/' })
+  ok(res, true)
+})
+
+app.get('/api/auth/state', (req, res) => {
+  ok(res, currentUser(req))
+})
+
+app.get('/api/auth/me', (req, res) => {
+  ok(res, req.user)
+})
+
+app.post('/api/auth/password', (req, res) => {
+  const { oldPassword, newPassword } = req.body || {}
+  if (String(newPassword || '').length < 6) return fail(res, '新密码至少 6 位')
+  const row = db.prepare('SELECT password FROM users WHERE id = ?').get(req.user.id)
+  if (!row || !verifyPassword(oldPassword || '', row.password)) return fail(res, '原密码不正确')
+  db.prepare('UPDATE users SET password = ? WHERE id = ?').run(hashPassword(newPassword), req.user.id)
+  ok(res, true)
+})
+
+/* ------------------------------ 设置 ------------------------------ */
+
+app.get('/api/settings', (req, res) => {
+  ok(res, settingsPayload(ownerOf(req)))
+})
+
+app.put('/api/settings', adminOnly, (req, res) => {
+  const { system_name, system_subtitle, low_stock_default } = req.body || {}
+  if (system_name != null) {
+    const name = String(system_name).trim()
+    if (!name || name.length > 24) return fail(res, '系统名称需为 1-24 个字符')
+    setSetting('system_name', name)
+  }
+  if (system_subtitle != null) {
+    const subtitle = String(system_subtitle).trim().slice(0, 40)
+    setSetting('system_subtitle', subtitle)
+  }
+  if (low_stock_default != null) {
+    setSetting('low_stock_default', String(Math.max(0, Math.round(num(low_stock_default, 5)))))
+  }
+  broadcast('settings')
+  ok(res, settingsPayload(ownerOf(req)))
+})
+
+/* ------------------------------ 商品 ------------------------------ */
+
+app.get('/api/products', (req, res) => {
+  const ownerId = ownerOf(req)
+  const q = String(req.query.q || '').trim()
+  const category = String(req.query.category || '').trim()
+  const status = req.query.status === 'all' ? 'all' : 'active'
+  const low = req.query.low === '1'
+
+  const where = ['owner_id = ?']
+  const args = [ownerId]
+  if (status === 'active') where.push('active = 1')
+  if (category) {
+    where.push('category = ?')
+    args.push(category)
+  }
+  if (low) where.push('stock <= min_stock')
+  if (q) {
+    where.push('(name LIKE ? OR sku LIKE ? OR barcode LIKE ? OR sn LIKE ? OR category LIKE ?)')
+    const like = `%${q}%`
+    args.push(like, like, like, like, like)
+  }
+  const sql = `SELECT * FROM products WHERE ${where.join(' AND ')} ORDER BY updated_at DESC, id DESC`
+  const rows = db.prepare(sql).all(...args).map(productPublic)
+  ok(res, rows)
+})
+
+app.post('/api/products', (req, res) => {
+  const ownerId = ownerOf(req)
+  const body = req.body || {}
+  const name = String(body.name || '').trim()
+  if (!name) return fail(res, '请填写商品名称')
+  const category = String(body.category || '未分类').trim() || '未分类'
+  const unit = String(body.unit || '件').trim() || '件'
+  const stock = Math.max(0, num(body.stock, 0))
+  const purchase = Math.max(0, money(body.purchase_price))
+  const sale = Math.max(0, money(body.sale_price))
+  const min = Math.max(0, num(body.min_stock, num(getSetting('low_stock_default', 5), 5)))
+  const active = body.active === 0 || body.active === false ? 0 : 1
+  const sn = String(body.sn || '').trim().slice(0, 64)
+  const images = sanitizeImages(body.images, body.image)
+  const requestedCover = String(body.image || '').trim()
+  const image = images.includes(requestedCover) ? requestedCover : images[0] || ''
+  if (stock > 0 && !images.length) {
+    return fail(res, '有期初库存时请至少上传一张商品照片')
+  }
+  let sku = String(body.sku || '').trim()
+  if (!sku) {
+    const count = db.prepare('SELECT COUNT(*) AS c FROM products WHERE owner_id = ?').get(ownerId).c
+    let i = count + 1
+    do {
+      sku = 'SP' + String(i).padStart(5, '0')
+      i += 1
+    } while (db.prepare('SELECT 1 FROM products WHERE owner_id = ? AND sku = ?').get(ownerId, sku))
+  } else if (db.prepare('SELECT 1 FROM products WHERE owner_id = ? AND sku = ?').get(ownerId, sku)) {
+    return fail(res, '商品编码已存在')
+  }
+
+  const ts = nowISO()
+  let productId
+  db.exec('BEGIN')
+  try {
+    const info = db
+      .prepare(`INSERT INTO products (owner_id, sku, name, category, unit, spec, barcode, sn, images, image, purchase_price, sale_price, stock, min_stock, note, active, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(
+        ownerId, sku, name, category, unit,
+        String(body.spec || '').trim(), String(body.barcode || '').trim(), sn,
+        JSON.stringify(images), image,
+        purchase, sale, stock, min, String(body.note || '').trim(),
+        active, ts, ts
+      )
+    productId = Number(info.lastInsertRowid)
+    if (stock > 0) {
+      db.prepare(`INSERT INTO records (owner_id, no, type, product_id, product_name, sku, unit, qty, unit_price, amount, cost_price, before_stock, after_stock, partner, note, photo, operator, created_at)
+        VALUES (?, ?, 'in', ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, '期初库存', '新建商品期初入库', ?, ?, ?)`)
+        .run(ownerId, makeDocumentNo('in', ownerId), productId, name, sku, unit, stock, purchase, money(stock * purchase), stock, image, req.user.name, ts)
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    return fail(res, '保存失败：' + err.message, 500)
+  }
+  broadcast('products')
+  const row = db.prepare('SELECT * FROM products WHERE owner_id = ? AND id = ?').get(ownerId, productId)
+  ok(res, productPublic(row))
+})
+
+app.put('/api/products/:id', (req, res) => {
+  const ownerId = ownerOf(req)
+  const id = Number(req.params.id)
+  const row = db.prepare('SELECT * FROM products WHERE owner_id = ? AND id = ?').get(ownerId, id)
+  if (!row) return fail(res, '商品不存在', 404)
+  const body = req.body || {}
+  const name = body.name != null ? String(body.name).trim() : row.name
+  if (!name) return fail(res, '请填写商品名称')
+  let sku = body.sku != null ? String(body.sku).trim() : row.sku
+  if (!sku) sku = row.sku
+  if (db.prepare('SELECT 1 FROM products WHERE owner_id = ? AND sku = ? AND id <> ?').get(ownerId, sku, id)) {
+    return fail(res, '商品编码已存在')
+  }
+  let images = null
+  if (Array.isArray(body.images)) images = sanitizeImages(body.images)
+  else if (body.image != null) images = sanitizeImages([], body.image)
+  const nextImages = images || parseProductImages(row)
+  const requestedCover = body.image != null ? String(body.image || '').trim() : String(row.image || '').trim()
+  const image = nextImages.includes(requestedCover) ? requestedCover : nextImages[0] || ''
+  const imagesJson = JSON.stringify(nextImages)
+  db.prepare(`UPDATE products SET sku = ?, name = ?, category = ?, unit = ?, spec = ?, barcode = ?, sn = ?,
+      image = ?, images = ?, purchase_price = ?, sale_price = ?, min_stock = ?, note = ?, active = ?, updated_at = ?
+      WHERE owner_id = ? AND id = ?`).run(
+    sku, name,
+    body.category != null ? String(body.category).trim() || '未分类' : row.category,
+    body.unit != null ? String(body.unit).trim() || '件' : row.unit,
+    body.spec != null ? String(body.spec).trim() : row.spec,
+    body.barcode != null ? String(body.barcode).trim() : row.barcode,
+    body.sn != null ? String(body.sn).trim().slice(0, 64) : row.sn || '',
+    image,
+    imagesJson,
+    body.purchase_price != null ? Math.max(0, money(body.purchase_price)) : row.purchase_price,
+    body.sale_price != null ? Math.max(0, money(body.sale_price)) : row.sale_price,
+    body.min_stock != null ? Math.max(0, num(body.min_stock)) : row.min_stock,
+    body.note != null ? String(body.note).trim() : row.note,
+    body.active != null ? (body.active ? 1 : 0) : row.active,
+    nowISO(),
+    ownerId,
+    id
+  )
+  broadcast('products')
+  ok(res, productPublic(db.prepare('SELECT * FROM products WHERE owner_id = ? AND id = ?').get(ownerId, id)))
+})
+
+app.delete('/api/products/:id', (req, res) => {
+  const ownerId = ownerOf(req)
+  const id = Number(req.params.id)
+  const row = db.prepare('SELECT * FROM products WHERE owner_id = ? AND id = ?').get(ownerId, id)
+  if (!row) return fail(res, '商品不存在', 404)
+  db.prepare('UPDATE products SET active = 0, updated_at = ? WHERE owner_id = ? AND id = ?').run(nowISO(), ownerId, id)
+  broadcast('products')
+  ok(res, true)
+})
+
+app.post('/api/products/:id/adjust', (req, res) => {
+  const ownerId = ownerOf(req)
+  const id = Number(req.params.id)
+  const product = db.prepare('SELECT * FROM products WHERE owner_id = ? AND id = ?').get(ownerId, id)
+  if (!product) return fail(res, '商品不存在', 404)
+  const target = Math.max(0, num(req.body?.stock, product.stock))
+  const diff = money(target - product.stock)
+  if (diff === 0) return fail(res, '库存数量没有变化')
+  const ts = nowISO()
+  const no = makeDocumentNo('adjust', ownerId)
+  db.exec('BEGIN')
+  try {
+    db.prepare('UPDATE products SET stock = ?, updated_at = ? WHERE owner_id = ? AND id = ?').run(target, ts, ownerId, id)
+    db.prepare(`INSERT INTO records (owner_id, no, type, product_id, product_name, sku, unit, qty, unit_price, amount, cost_price, before_stock, after_stock, partner, note, photo, operator, created_at)
+      VALUES (?, ?, 'adjust', ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, '', ?, ?, ?, ?)`)
+      .run(
+        ownerId, no, id, product.name, product.sku, product.unit, diff, product.purchase_price,
+        product.purchase_price, product.stock, target,
+        String(req.body?.note || '库存盘点调整').trim(), String(req.body?.photo || ''),
+        req.user.name, ts
+      )
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    return fail(res, '盘点失败：' + err.message, 500)
+  }
+  broadcast('records')
+  broadcast('products')
+  ok(res, { stock: target })
+})
+
+app.get('/api/inventory/export', (req, res) => {
+  const ownerId = ownerOf(req)
+  const q = String(req.query.q || '').trim()
+  const category = String(req.query.category || '').trim()
+  const low = req.query.low === '1'
+  const status = req.query.status === 'all' ? 'all' : 'active'
+  const where = ['owner_id = ?']
+  const args = [ownerId]
+  if (status === 'active') where.push('active = 1')
+  if (category) {
+    where.push('category = ?')
+    args.push(category)
+  }
+  if (low) where.push('stock <= min_stock')
+  if (q) {
+    where.push('(name LIKE ? OR sku LIKE ? OR barcode LIKE ? OR sn LIKE ? OR category LIKE ?)')
+    const like = `%${q}%`
+    args.push(like, like, like, like, like)
+  }
+  const rows = db
+    .prepare(`SELECT * FROM products WHERE ${where.join(' AND ')} ORDER BY category ASC, name ASC`)
+    .all(...args)
+
+  const header = [
+    '商品编码', '商品名称', '分类', '单位', '规格', '条形码', 'SN码',
+    '当前库存', '安全库存', '库存状态', '进价', '售价', '库存成本', '零售货值', '最近更新'
+  ]
+  const escape = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`
+  const lines = [header.join(',')]
+  for (const product of rows) {
+    lines.push([
+      product.sku,
+      product.name,
+      product.category,
+      product.unit,
+      product.spec,
+      product.barcode,
+      product.sn,
+      product.stock,
+      product.min_stock,
+      product.stock <= product.min_stock ? '预警' : '正常',
+      money(product.purchase_price),
+      money(product.sale_price),
+      money(product.stock * product.purchase_price),
+      money(product.stock * product.sale_price),
+      new Date(product.updated_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+    ].map(escape).join(','))
+  }
+  const csv = '\uFEFF' + lines.join('\r\n')
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+  res.setHeader('Content-Disposition', `attachment; filename="inventory-${bjDayKey(0)}.csv"`)
+  res.send(csv)
+})
+
+/* ------------------------------ 单据 / 台账 ------------------------------ */
+
+app.get('/api/records', (req, res) => {
+  const ownerId = ownerOf(req)
+  const page = Math.max(1, Math.floor(num(req.query.page, 1)))
+  const size = Math.min(100, Math.max(1, Math.floor(num(req.query.size, 20))))
+  const { from, to, start, end } = dayRangeFromQuery(req.query)
+  const where = ['owner_id = ?', 'created_at >= ?', 'created_at <= ?']
+  const args = [ownerId, start, end]
+  const type = String(req.query.type || '')
+  if (['in', 'out', 'adjust'].includes(type)) {
+    where.push('type = ?')
+    args.push(type)
+  }
+  const q = String(req.query.q || '').trim()
+  if (q) {
+    where.push('(product_name LIKE ? OR no LIKE ? OR partner LIKE ? OR note LIKE ? OR operator LIKE ?)')
+    const like = `%${q}%`
+    args.push(like, like, like, like, like)
+  }
+  const productId = num(req.query.product_id, 0)
+  if (productId) {
+    where.push('product_id = ?')
+    args.push(productId)
+  }
+  const clause = 'WHERE ' + where.join(' AND ')
+  const total = db.prepare(`SELECT COUNT(*) AS c FROM records ${clause}`).get(...args).c
+  const summary = db
+    .prepare(`SELECT
+      COALESCE(SUM(CASE WHEN type = 'in' THEN amount ELSE 0 END), 0) AS inAmount,
+      COALESCE(SUM(CASE WHEN type = 'out' THEN amount ELSE 0 END), 0) AS outAmount,
+      COALESCE(SUM(CASE WHEN type = 'in' THEN qty ELSE 0 END), 0) AS inQty,
+      COALESCE(SUM(CASE WHEN type = 'out' THEN qty ELSE 0 END), 0) AS outQty,
+      COALESCE(SUM(CASE WHEN type = 'out' THEN amount - qty * cost_price ELSE 0 END), 0) AS profit
+      FROM records ${clause}`)
+    .get(...args)
+  const items = db
+    .prepare(`SELECT * FROM records ${clause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(...args, size, (page - 1) * size)
+  ok(res, { items, total, page, size, from, to, summary })
+})
+
+app.get('/api/records/export', (req, res) => {
+  const ownerId = ownerOf(req)
+  const { start, end } = dayRangeFromQuery(req.query)
+  const where = ['owner_id = ?', 'created_at >= ?', 'created_at <= ?']
+  const args = [ownerId, start, end]
+  const type = String(req.query.type || '')
+  if (['in', 'out', 'adjust'].includes(type)) {
+    where.push('type = ?')
+    args.push(type)
+  }
+  const rows = db
+    .prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC`)
+    .all(...args)
+  const header = ['单据号', '类型', '商品', '编码', '数量', '单位', '单价', '金额', '变动前', '变动后', '往来单位', '备注', '操作人', '时间']
+  const typeName = { in: '入库', out: '出库', adjust: '盘点' }
+  const escape = (v) => `"${String(v ?? '').replaceAll('"', '""')}"`
+  const lines = [header.join(',')]
+  for (const r of rows) {
+    lines.push([
+      r.no, typeName[r.type] || r.type, r.product_name, r.sku, r.qty, r.unit,
+      r.unit_price, r.amount, r.before_stock, r.after_stock, r.partner, r.note, r.operator,
+      new Date(r.created_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+    ].map(escape).join(','))
+  }
+  const csv = '\uFEFF' + lines.join('\r\n')
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+  res.setHeader('Content-Disposition', `attachment; filename="ledger-${bjDayKey(0)}.csv"`)
+  res.send(csv)
+})
+
+app.get('/api/backup', adminOnly, (req, res) => {
+  try {
+    const name = `inventory-${bjDayKey(0)}-${Date.now()}.db`
+    const target = path.join(BACKUP_DIR, name)
+    db.prepare('VACUUM INTO ?').run(target)
+    res.download(target, `进销存备份-${bjDayKey(0)}.db`)
+  } catch (err) {
+    fail(res, '备份失败：' + err.message, 500)
+  }
+})
+
+app.get('/api/storage/status', adminOnly, (req, res) => {
+  ok(res, storageStatus())
+})
+
+app.post('/api/storage/backup', adminOnly, (req, res) => {
+  try {
+    const snapshot = createSnapshot('manual')
+    ok(res, {
+      snapshot: { name: snapshot.name, size: snapshot.size, createdAt: snapshot.createdAt },
+      status: storageStatus()
+    })
+  } catch (err) {
+    fail(res, '备份失败：' + err.message, 500)
+  }
+})
+
+app.post('/api/storage/cloud-sync', adminOnly, async (req, res) => {
+  try {
+    const result = await syncCloudNow('manual')
+    if (!result.configured) return fail(res, '云端存储未配置', 400)
+    if (!result.ok) return fail(res, result.error || '云端同步失败', 502)
+    ok(res, { ...result, status: storageStatus() })
+  } catch (err) {
+    fail(res, '云端同步失败：' + err.message, 500)
+  }
+})
+
+app.get('/api/records/:id', (req, res) => {
+  const row = db
+    .prepare('SELECT * FROM records WHERE owner_id = ? AND id = ?')
+    .get(ownerOf(req), Number(req.params.id))
+  if (!row) return fail(res, '记录不存在', 404)
+  ok(res, row)
+})
+
+app.post('/api/records', (req, res) => {
+  const ownerId = ownerOf(req)
+  const body = req.body || {}
+  const type = body.type
+  if (!['in', 'out'].includes(type)) return fail(res, '单据类型不正确')
+  const photo = String(body.photo || '').trim()
+  if (!photo) return fail(res, '出入库必须上传照片')
+  const items = Array.isArray(body.items) ? body.items : []
+  if (!items.length) return fail(res, '请至少选择一个商品')
+  if (items.length > 50) return fail(res, '单张单据最多 50 个商品')
+
+  const normalized = []
+  for (const item of items) {
+    const product = db
+      .prepare('SELECT * FROM products WHERE owner_id = ? AND id = ? AND active = 1')
+      .get(ownerId, Number(item.product_id))
+    if (!product) return fail(res, '存在无效或已停用的商品')
+    const qty = money(item.qty)
+    if (!(qty > 0)) return fail(res, `请填写「${product.name}」的正确数量`)
+    if (type === 'out' && qty > product.stock) {
+      return fail(res, `「${product.name}」库存不足，当前仅 ${product.stock} ${product.unit}`)
+    }
+    const unitPrice =
+      item.unit_price != null && item.unit_price !== ''
+        ? money(item.unit_price)
+        : type === 'in'
+          ? product.purchase_price
+          : product.sale_price
+    if (unitPrice < 0) return fail(res, '单价不能为负数')
+    normalized.push({ product, qty, unitPrice })
+  }
+
+  const ts = nowISO()
+  const no = makeDocumentNo(type, ownerId)
+  const partner = String(body.partner || '').trim().slice(0, 40)
+  const note = String(body.note || '').trim().slice(0, 120)
+  const created = []
+
+  db.exec('BEGIN')
+  try {
+    for (const { product, qty, unitPrice } of normalized) {
+      const before = product.stock
+      const after = money(type === 'in' ? before + qty : before - qty)
+      db.prepare('UPDATE products SET stock = ?, updated_at = ? WHERE owner_id = ? AND id = ?').run(
+        after, ts, ownerId, product.id
+      )
+      const amount = money(qty * unitPrice)
+      const info = db.prepare(`INSERT INTO records (owner_id, no, type, product_id, product_name, sku, unit, qty, unit_price, amount, cost_price, before_stock, after_stock, partner, note, photo, operator, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(
+          ownerId, no, type, product.id, product.name, product.sku, product.unit, qty, unitPrice,
+          amount, type === 'out' ? product.purchase_price : 0,
+          before, after, partner, note, photo, req.user.name, ts
+        )
+      created.push(Number(info.lastInsertRowid))
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    return fail(res, '保存单据失败：' + err.message, 500)
+  }
+  broadcast('records')
+  broadcast('products')
+  ok(res, { no, ids: created })
+})
+
+/* ------------------------------ 总览 / 统计 ------------------------------ */
+
+app.get('/api/dashboard', (req, res) => {
+  const ownerId = ownerOf(req)
+  const today = `date(created_at, '${BJ}') = date('now', '${BJ}')`
+  const summary = db.prepare(`WITH p AS (
+      SELECT * FROM products WHERE owner_id = ? AND active = 1
+    ), r AS (
+      SELECT * FROM records WHERE owner_id = ?
+    )
+    SELECT
+      (SELECT COUNT(*) FROM p) AS productCount,
+      (SELECT COALESCE(SUM(stock), 0) FROM p) AS totalStock,
+      (SELECT COALESCE(SUM(stock * purchase_price), 0) FROM p) AS stockCost,
+      (SELECT COALESCE(SUM(stock * sale_price), 0) FROM p) AS stockRetail,
+      (SELECT COUNT(*) FROM p WHERE stock <= min_stock) AS lowCount,
+      (SELECT COALESCE(SUM(qty), 0) FROM r WHERE type = 'in' AND ${today}) AS todayInQty,
+      (SELECT COALESCE(SUM(amount), 0) FROM r WHERE type = 'in' AND ${today}) AS todayInAmount,
+      (SELECT COALESCE(SUM(qty), 0) FROM r WHERE type = 'out' AND ${today}) AS todayOutQty,
+      (SELECT COALESCE(SUM(amount), 0) FROM r WHERE type = 'out' AND ${today}) AS todayOutAmount,
+      (SELECT COALESCE(SUM(amount - qty * cost_price), 0) FROM r WHERE type = 'out' AND ${today}) AS todayProfit
+  `).get(ownerId, ownerId)
+
+  const days = Math.min(30, Math.max(7, Math.floor(num(req.query.days, 7))))
+  const trendRows = db.prepare(`SELECT date(created_at, '${BJ}') AS day, type,
+      SUM(qty) AS qty, SUM(amount) AS amount
+    FROM records
+    WHERE owner_id = ? AND date(created_at, '${BJ}') >= date('now', '${BJ}', ?)
+    GROUP BY day, type`).all(ownerId, `-${days - 1} days`)
+
+  const trend = []
+  for (let i = days - 1; i >= 0; i -= 1) {
+    trend.push({ day: bjDayKey(i), inQty: 0, outQty: 0, inAmount: 0, outAmount: 0 })
+  }
+  const index = new Map(trend.map((t) => [t.day, t]))
+  for (const row of trendRows) {
+    const item = index.get(row.day)
+    if (!item) continue
+    if (row.type === 'in') {
+      item.inQty = money(row.qty)
+      item.inAmount = money(row.amount)
+    } else if (row.type === 'out') {
+      item.outQty = money(row.qty)
+      item.outAmount = money(row.amount)
+    }
+  }
+
+  const categories = db.prepare(`SELECT category, COUNT(*) AS count,
+      COALESCE(SUM(stock), 0) AS stock, COALESCE(SUM(stock * purchase_price), 0) AS value
+    FROM products WHERE owner_id = ? AND active = 1 GROUP BY category ORDER BY value DESC`).all(ownerId)
+
+  const recent = db
+    .prepare('SELECT * FROM records WHERE owner_id = ? ORDER BY created_at DESC, id DESC LIMIT 8')
+    .all(ownerId)
+  const lowStock = db
+    .prepare(`SELECT * FROM products WHERE owner_id = ? AND active = 1 AND stock <= min_stock
+      ORDER BY (stock - min_stock) ASC, stock ASC LIMIT 6`)
+    .all(ownerId)
+    .map(productPublic)
+  const topProducts = db.prepare(`SELECT product_id, product_name, unit,
+      SUM(qty) AS qty, SUM(amount) AS amount
+    FROM records
+    WHERE owner_id = ? AND type = 'out' AND date(created_at, '${BJ}') >= date('now', '${BJ}', '-29 days')
+    GROUP BY product_id, product_name ORDER BY qty DESC LIMIT 5`).all(ownerId)
+
+  ok(res, { summary, trend, categories, recent, lowStock, topProducts })
+})
+
+app.get('/api/stats', (req, res) => {
+  const ownerId = ownerOf(req)
+  const { from, to, start, end } = dayRangeFromQuery(req.query)
+  const filter = 'owner_id = ? AND created_at >= ? AND created_at <= ?'
+  const totals = db.prepare(`SELECT type, COUNT(*) AS count,
+      COALESCE(SUM(qty), 0) AS qty, COALESCE(SUM(amount), 0) AS amount,
+      COALESCE(SUM(CASE WHEN type = 'out' THEN amount - qty * cost_price ELSE 0 END), 0) AS profit
+    FROM records WHERE ${filter} GROUP BY type`).all(ownerId, start, end)
+  const summary = {
+    inQty: 0, inAmount: 0, inCount: 0,
+    outQty: 0, outAmount: 0, outCount: 0,
+    adjustCount: 0, profit: 0
+  }
+  for (const row of totals) {
+    if (row.type === 'in') {
+      summary.inQty = money(row.qty)
+      summary.inAmount = money(row.amount)
+      summary.inCount = row.count
+    } else if (row.type === 'out') {
+      summary.outQty = money(row.qty)
+      summary.outAmount = money(row.amount)
+      summary.outCount = row.count
+      summary.profit = money(row.profit)
+    } else if (row.type === 'adjust') {
+      summary.adjustCount = row.count
+    }
+  }
+
+  const dailyRows = db.prepare(`SELECT date(created_at, '${BJ}') AS day, type,
+      SUM(qty) AS qty, SUM(amount) AS amount,
+      SUM(CASE WHEN type = 'out' THEN amount - qty * cost_price ELSE 0 END) AS profit
+    FROM records WHERE ${filter} GROUP BY day, type ORDER BY day`).all(ownerId, start, end)
+  const dailyMap = new Map()
+  const cursor = new Date(`${from}T00:00:00+08:00`)
+  const endDate = new Date(`${to}T00:00:00+08:00`)
+  let guard = 0
+  while (cursor <= endDate && guard < 370) {
+    const key = new Date(cursor.getTime() + 8 * 3600000).toISOString().slice(0, 10)
+    dailyMap.set(key, { day: key, inQty: 0, outQty: 0, inAmount: 0, outAmount: 0, profit: 0 })
+
+    cursor.setUTCDate(cursor.getUTCDate() + 1)
+    guard += 1
+  }
+  for (const row of dailyRows) {
+    const item = dailyMap.get(row.day)
+    if (!item) continue
+    if (row.type === 'in') {
+      item.inQty = money(row.qty)
+      item.inAmount = money(row.amount)
+    } else if (row.type === 'out') {
+      item.outQty = money(row.qty)
+      item.outAmount = money(row.amount)
+      item.profit = money(row.profit)
+    }
+  }
+  const daily = [...dailyMap.values()]
+
+  const topProducts = db.prepare(`SELECT product_id, product_name, unit,
+      SUM(qty) AS qty, SUM(amount) AS amount,
+      SUM(CASE WHEN type = 'out' THEN amount - qty * cost_price ELSE 0 END) AS profit
+    FROM records WHERE ${filter} AND type = 'out'
+    GROUP BY product_id, product_name ORDER BY amount DESC LIMIT 8`).all(ownerId, start, end)
+
+  const categories = db.prepare(`SELECT category, COUNT(*) AS count,
+      COALESCE(SUM(stock), 0) AS stock, COALESCE(SUM(stock * purchase_price), 0) AS value
+    FROM products WHERE owner_id = ? AND active = 1 GROUP BY category ORDER BY value DESC`).all(ownerId)
+
+  const partners = db.prepare(`SELECT COALESCE(NULLIF(partner, ''), '未填写') AS partner, type,
+      SUM(amount) AS amount, COUNT(*) AS count
+    FROM records WHERE ${filter} AND type = 'out'
+    GROUP BY partner ORDER BY amount DESC LIMIT 5`).all(ownerId, start, end)
+
+  ok(res, { from, to, summary, daily, topProducts, categories, partners })
+})
+
+/* ------------------------------ 用户管理 ------------------------------ */
+
+app.get('/api/users', adminOnly, (req, res) => {
+  const rows = db
+    .prepare('SELECT id, username, name, role, active, owner_id, created_at FROM users WHERE owner_id = ? ORDER BY id')
+    .all(ownerOf(req))
+  ok(res, rows)
+})
+
+app.post('/api/users', adminOnly, (req, res) => {
+  const { username, password, name, role } = req.body || {}
+  const uname = String(username || '').trim()
+  if (!/^[a-zA-Z0-9_]{3,20}$/.test(uname)) return fail(res, '账号需为 3-20 位字母、数字或下划线')
+  if (String(password || '').length < 6) return fail(res, '密码至少 6 位')
+  if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(uname)) return fail(res, '账号已存在')
+  const info = db.prepare(
+    'INSERT INTO users (username, password, name, role, active, owner_id, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)'
+  ).run(
+    uname,
+    hashPassword(password),
+    String(name || uname).trim(),
+    role === 'admin' ? 'admin' : 'staff',
+    ownerOf(req),
+    nowISO()
+  )
+  broadcast('users')
+  ok(res, { id: Number(info.lastInsertRowid) })
+})
+
+app.put('/api/users/:id', adminOnly, (req, res) => {
+  const ownerId = ownerOf(req)
+  const id = Number(req.params.id)
+  const user = db.prepare('SELECT * FROM users WHERE owner_id = ? AND id = ?').get(ownerId, id)
+  if (!user) return fail(res, '账号不存在', 404)
+  const body = req.body || {}
+  const name = body.name != null ? String(body.name).trim() : user.name
+  const role = body.role === 'admin' ? 'admin' : 'staff'
+  const active = body.active != null ? (body.active ? 1 : 0) : user.active
+  if (user.id === req.user.id && (role !== 'admin' || !active)) {
+    return fail(res, '不能停用或降级当前登录账号')
+  }
+  db.prepare('UPDATE users SET name = ?, role = ?, active = ? WHERE owner_id = ? AND id = ?').run(
+    name || user.username,
+    role,
+    active,
+    ownerId,
+    id
+  )
+  if (body.password) {
+    if (String(body.password).length < 6) return fail(res, '密码至少 6 位')
+    db.prepare('UPDATE users SET password = ? WHERE id = ?').run(hashPassword(body.password), id)
+  }
+  broadcast('users')
+  ok(res, true)
+})
+
+app.delete('/api/users/:id', adminOnly, (req, res) => {
+  const ownerId = ownerOf(req)
+  const id = Number(req.params.id)
+  const user = db.prepare('SELECT * FROM users WHERE owner_id = ? AND id = ?').get(ownerId, id)
+  if (!user) return fail(res, '账号不存在', 404)
+  if (id === req.user.id) return fail(res, '不能停用当前登录账号')
+  db.prepare('UPDATE users SET active = 0 WHERE owner_id = ? AND id = ?').run(ownerId, id)
+  broadcast('users')
+  ok(res, true)
+})
+
+/* ------------------------------ 上传 / 实时同步 ------------------------------ */
+
+app.post('/api/upload', (req, res) => {
+  const data = String(req.body?.data || '')
+  const match = /^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)$/.exec(data)
+  if (!match) return fail(res, '仅支持 JPG / PNG / WEBP 图片')
+  const buffer = Buffer.from(match[2], 'base64')
+  if (buffer.length > 8 * 1024 * 1024) return fail(res, '图片不能超过 8MB')
+  const ext = match[1] === 'jpeg' ? 'jpg' : match[1]
+  const file = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`
+  fs.writeFileSync(path.join(UPLOAD_DIR, file), buffer)
+  ok(res, { url: `/uploads/${file}` })
+})
+
+let ocrActive = 0
+
+function parseImageDataUrl(value) {
+  const match = /^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(value || ''))
+  if (!match) return null
+  return {
+    buffer: Buffer.from(match[2], 'base64'),
+    ext: match[1] === 'jpeg' ? 'jpg' : match[1],
+    mime: ['jpeg', 'jpg'].includes(match[1]) ? 'image/jpeg' : `image/${match[1]}`
+  }
+}
+
+function mergeMissingFields(target, source) {
+  for (const [key, value] of Object.entries(source || {})) {
+    if (value === '' || value == null) continue
+    if (target[key] === '' || target[key] == null) target[key] = value
+  }
+}
+
+app.post('/api/ocr', async (req, res) => {
+  const rawImages =
+    Array.isArray(req.body?.images) && req.body.images.length ? req.body.images : [req.body?.data]
+  const inputs = rawImages.filter((item) => typeof item === 'string' && item.trim())
+  if (!inputs.length) return fail(res, '请至少上传一张图片')
+  if (inputs.length > 3) return fail(res, '最多支持 3 张图片同时识别')
+  if (ocrActive >= 2) return fail(res, '识别任务较多，请稍后再试', 429)
+
+  const parsedImages = []
+  let totalBytes = 0
+  for (const input of inputs) {
+    const image = parseImageDataUrl(input)
+    if (!image) return fail(res, '仅支持 JPG / PNG / WEBP 图片')
+    if (image.buffer.length > 8 * 1024 * 1024) return fail(res, '单张图片不能超过 8MB')
+    totalBytes += image.buffer.length
+    parsedImages.push(image)
+  }
+  if (totalBytes > 8 * 1024 * 1024) return fail(res, '图片总大小不能超过 8MB')
+
+  const saved = parsedImages.map((image) => {
+    const file = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${image.ext}`
+    fs.writeFileSync(path.join(UPLOAD_DIR, file), image.buffer)
+    return { ...image, url: `/uploads/${file}` }
+  })
+
+  const ocrTexts = []
+  const ocrFields = {}
+  let ocrFailures = 0
+  let vision = null
+  let visionError = null
+
+  const visionPromise = visionConfigured()
+    ? extractProductFromImages(saved.map((image) => ({ buffer: image.buffer, mime: image.mime })))
+        .then((result) => ({ ok: true, result }))
+        .catch((error) => ({ ok: false, error }))
+    : Promise.resolve({ ok: true, result: null })
+
+  ocrActive += 1
+  try {
+    for (let index = 0; index < saved.length; index += 1) {
+      try {
+        const text = await runOcr(saved[index].buffer)
+        ocrTexts.push(text)
+        const parsed = parseProductText(text)
+        mergeMissingFields(ocrFields, parsed.fields)
+      } catch {
+        ocrFailures += 1
+        ocrTexts.push('')
+        console.error(`[ocr] 第 ${index + 1} 张图片文字识别失败`)
+      }
+    }
+
+    const visionOutcome = await visionPromise
+    if (visionOutcome.ok) {
+      vision = visionOutcome.result
+    } else {
+      visionError = visionOutcome.error
+      console.error('[vision] 识图请求失败：', visionError?.status || visionError?.name || 'Error')
+    }
+  } finally {
+    ocrActive -= 1
+  }
+
+  const fields = mergeProductFields(vision?.fields, ocrFields)
+  let warning = ''
+  if (visionError) {
+    warning = 'AI 识图暂时不可用，已使用文字识别结果'
+  }
+  if (ocrFailures) {
+    const text = vision
+      ? '部分图片文字识别失败，已使用 AI 识图结果补全'
+      : '部分图片文字识别失败，请核对识别内容'
+    warning = warning ? `${warning}；${text}` : text
+  }
+  if (!Object.keys(fields).length && !warning) {
+    const hasText = ocrTexts.some((text) => text.trim())
+    warning = hasText
+      ? '未能提取到商品字段，请手动补充或更换更清晰的包装照片'
+      : '未识别到清晰信息，请尝试光线充足、文字完整的照片'
+  }
+
+  const pieces = ocrTexts
+    .map((text, index) => (text.trim() ? (saved.length > 1 ? `【图${index + 1}】\n${text}` : text) : ''))
+    .filter(Boolean)
+  const combinedText = pieces.join('\n\n').slice(0, 4000)
+  const engine = vision ? (pieces.length ? 'vision+ocr' : 'vision') : 'ocr'
+
+  ok(res, {
+    images: saved.map((image) => image.url),
+    imageUrl: saved[0].url,
+    text: combinedText,
+    fields,
+    matched: Object.keys(fields),
+    warning,
+    engine,
+    visionUsed: Boolean(vision),
+    count: saved.length
+  })
+})
+
+app.post('/api/voice/parse', async (req, res) => {
+  const text = String(req.body?.text || '').trim().slice(0, 500)
+  if (!text) return fail(res, '请提供语音识别文本')
+  if (!voiceAiConfigured()) return fail(res, '语音语义解析服务未配置', 503)
+  const type = req.body?.type === 'out' ? 'out' : 'in'
+  const alternatives = Array.isArray(req.body?.alternatives)
+    ? req.body.alternatives.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 5)
+    : []
+  const ownerId = ownerOf(req)
+  const products = db
+    .prepare('SELECT id, name, sku, unit, stock, purchase_price, sale_price FROM products WHERE owner_id = ? AND active = 1 ORDER BY name LIMIT 200')
+    .all(ownerId)
+  if (!products.length) return fail(res, '暂无可识别商品')
+
+  try {
+    const parsed = await parseVoiceWithAi({ text, type, alternatives, products })
+    if (!parsed) return fail(res, '语音语义解析不可用', 503)
+    const byId = new Map(products.map((product) => [Number(product.id), product]))
+    const items = []
+    for (const item of parsed.items) {
+      const product = byId.get(Number(item?.product_id))
+      if (!product) continue
+      const qty = Number(item?.qty)
+      if (!Number.isFinite(qty) || qty <= 0) continue
+      let unitPrice = null
+      if (item?.unit_price != null && item.unit_price !== '') {
+        const price = Number(item.unit_price)
+        if (!Number.isFinite(price) || price < 0) continue
+        unitPrice = price
+      }
+      items.push({
+        product_id: product.id,
+        name: product.name,
+        unit: product.unit,
+        stock: product.stock,
+        sale_price: product.sale_price,
+        purchase_price: product.purchase_price,
+        qty: Math.min(qty, 1_000_000),
+        unit_price: unitPrice
+      })
+      if (items.length >= 20) break
+    }
+    ok(res, { type: parsed.type, items, source: 'ai', model: parsed.model })
+  } catch (error) {
+    console.error('[voice-ai] 解析失败：', error?.status || error?.name || 'Error')
+    fail(res, '语音语义解析失败', 502)
+  }
+})
+
+app.get('/api/events', (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  })
+  res.write(`retry: 3000\n\n`)
+  res.write(`data: ${JSON.stringify({ type: 'connected', at: Date.now() })}\n\n`)
+  sseClients.add(res)
+  const timer = setInterval(() => {
+    try {
+      res.write(`: ping ${Date.now()}\n\n`)
+    } catch {
+      clearInterval(timer)
+      sseClients.delete(res)
+    }
+  }, 25000)
+  req.on('close', () => {
+    clearInterval(timer)
+    sseClients.delete(res)
+  })
+})
+
+/* ------------------------------ 静态资源 ------------------------------ */
+
+app.get('/manifest.webmanifest', (req, res) => {
+  const settings = getSettings()
+  const name = settings.system_name || '轻舟进销存'
+  const shortName = Array.from(name).slice(0, 12).join('')
+  res.set('Cache-Control', 'no-cache')
+  res.type('application/manifest+json')
+  res.json({
+    name,
+    short_name: shortName,
+    description: settings.system_subtitle || '轻量进销存系统',
+    lang: 'zh-CN',
+    id: '/',
+    start_url: '/',
+    scope: '/',
+    display: 'standalone',
+    display_override: ['standalone', 'minimal-ui'],
+    orientation: 'any',
+    background_color: '#f2f6f4',
+    theme_color: '#f2f8f5',
+    categories: ['business', 'productivity'],
+    icons: [
+      { src: '/icons/icon-192-v4.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/icons/icon-512-v4.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/icons/icon-v4.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+      { src: '/icons/icon-maskable-512-v4.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+    ],
+    shortcuts: [
+      { name: '开单中心', short_name: '开单', url: '/#/orders', icons: [{ src: '/icons/icon-192-v4.png', sizes: '192x192' }] },
+      { name: '库存台账', short_name: '台账', url: '/#/ledger', icons: [{ src: '/icons/icon-192-v4.png', sizes: '192x192' }] }
+    ]
+  })
+})
+
+app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '30d', immutable: true }))
+const distDir = path.join(ROOT, 'dist')
+app.use(
+  express.static(distDir, {
+    maxAge: '1h',
+    setHeaders(res, filePath) {
+      const base = path.basename(filePath)
+      if (
+        base === 'index.html' ||
+        base === 'sw.js' ||
+        base === 'favicon.ico' ||
+        base.startsWith('apple-touch-icon')
+      ) {
+        res.setHeader('Cache-Control', 'no-store, max-age=0')
+      }
+    }
+  })
+)
+
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/')) return fail(res, '接口不存在', 404)
+  if (req.method !== 'GET') return next()
+  const indexFile = path.join(distDir, 'index.html')
+  if (fs.existsSync(indexFile)) return res.sendFile(indexFile)
+  res.status(503).send('前端资源尚未构建，请先执行 npm run build')
+})
+
+app.use((err, req, res, next) => {
+  if (err?.type === 'entity.too.large') return fail(res, '上传内容过大', 413)
+  console.error('[server]', err)
+  fail(res, err?.message || '服务器内部错误', 500)
+})
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Qingzhou inventory server listening on http://0.0.0.0:${PORT}`)
+  const tess = spawnSync('tesseract', ['--version'], { encoding: 'utf8' })
+  if (tess.status === 0) {
+    const version = (tess.stdout || '').split('\n')[0]
+    console.log(`[ocr] ${version} ready`)
+  } else {
+    console.warn('[ocr] 未检测到 tesseract，拍照识别将不可用。请安装 tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng')
+  }
+  startStorageTasks()
+  const vision = visionInfo()
+  if (vision.configured) {
+    console.log(`[vision] AI 识图已启用（provider=${vision.provider}, model=${vision.model}）`)
+  } else {
+    console.log('[vision] 未配置视觉模型，使用 OCR 文字识别')
+  }
+  const voiceAi = voiceAiInfo()
+  if (voiceAi.configured) {
+    console.log(`[voice-ai] 语音语义解析已启用（model=${voiceAi.model}）`)
+  } else {
+    console.log('[voice-ai] 未配置语音语义解析模型，使用本地解析')
+  }
+})

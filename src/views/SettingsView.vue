@@ -1,0 +1,639 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { api, downloadCsv } from '../lib/api'
+import { loadSettings, resetStore, store, toast } from '../store'
+import { daysAgoKey, dayKey, fmtDateTime } from '../lib/format'
+import { isIOSDevice, isStandalone } from '../lib/pwa'
+import AppIcon from '../components/AppIcon.vue'
+import BrandMark from '../components/BrandMark.vue'
+import BaseModal from '../components/BaseModal.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
+
+const router = useRouter()
+const isAdmin = computed(() => store.user?.role === 'admin')
+
+const brandForm = reactive({
+  system_name: store.settings.system_name || '轻舟进销存',
+  system_subtitle: store.settings.system_subtitle || '',
+  low_stock_default: Number(store.settings.low_stock_default || 5)
+})
+const savingBrand = ref(false)
+const backingUp = ref(false)
+
+const passwordForm = reactive({ oldPassword: '', newPassword: '', confirm: '' })
+const savingPassword = ref(false)
+
+const users = ref([])
+const userOpen = ref(false)
+const userEditing = ref(null)
+const userForm = reactive({ username: '', name: '', password: '', role: 'staff', active: 1 })
+const savingUser = ref(false)
+const disableOpen = ref(false)
+const disableTarget = ref(null)
+const disabling = ref(false)
+
+const storage = ref(null)
+const storageLoading = ref(false)
+const storageBusy = ref('')
+
+const standalone = ref(isStandalone())
+const isIOS = computed(() => isIOSDevice())
+const installAvailable = ref(false)
+const iconUrl = '/icons/icon-192-v4.png'
+let deferredPrompt = null
+
+function onBeforeInstall(event) {
+  event.preventDefault()
+  deferredPrompt = event
+  installAvailable.value = true
+}
+
+function onInstalled() {
+  installAvailable.value = false
+  standalone.value = true
+  toast('已添加到桌面，可直接从主屏幕打开')
+}
+
+async function installApp() {
+  if (!deferredPrompt) return
+  deferredPrompt.prompt()
+  try {
+    await deferredPrompt.userChoice
+  } catch {
+    /* ignore */
+  }
+  deferredPrompt = null
+  installAvailable.value = false
+}
+
+async function logout() {
+  try {
+    await api.post('/auth/logout')
+  } catch {
+    /* ignore */
+  }
+  resetStore()
+  router.replace('/login')
+  toast('已安全退出', 'info')
+}
+
+function fmtBytes(value) {
+  const n = Number(value) || 0
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${n} B`
+}
+
+function fmtTs(ms) {
+  return ms ? fmtDateTime(new Date(ms).toISOString()) : '暂无'
+}
+
+async function loadStorageStatus() {
+  if (!isAdmin.value) return
+  storageLoading.value = true
+  try {
+    storage.value = await api.get('/storage/status')
+  } catch (err) {
+    toast(err.message || '读取存储状态失败', 'error')
+  } finally {
+    storageLoading.value = false
+  }
+}
+
+async function storageBackup() {
+  storageBusy.value = 'backup'
+  try {
+    const res = await api.post('/storage/backup')
+    storage.value = res.status
+    toast('本地快照已创建')
+  } catch (err) {
+    toast(err.message || '备份失败', 'error')
+  } finally {
+    storageBusy.value = ''
+  }
+}
+
+async function storageCloudSync() {
+  storageBusy.value = 'sync'
+  try {
+    const res = await api.post('/storage/cloud-sync')
+    storage.value = res.status
+    toast('数据已同步到云端')
+  } catch (err) {
+    toast(err.message || '云端同步失败', 'error')
+    await loadStorageStatus()
+  } finally {
+    storageBusy.value = ''
+  }
+}
+
+async function copyLink() {
+  try {
+    await navigator.clipboard.writeText(window.location.origin + window.location.pathname)
+    toast('访问链接已复制，可在 Safari 中打开并添加到主屏幕')
+  } catch {
+    toast('复制失败，请手动复制浏览器地址栏链接', 'error')
+  }
+}
+
+onMounted(() => {
+  if (isAdmin.value) {
+    loadUsers()
+    loadStorageStatus()
+  }
+  window.addEventListener('beforeinstallprompt', onBeforeInstall)
+  window.addEventListener('appinstalled', onInstalled)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeinstallprompt', onBeforeInstall)
+  window.removeEventListener('appinstalled', onInstalled)
+})
+
+async function saveBrand() {
+  if (!isAdmin.value) return
+  if (!brandForm.system_name.trim()) return toast('请填写系统名称', 'error')
+  savingBrand.value = true
+  try {
+    await api.put('/settings', {
+      system_name: brandForm.system_name.trim(),
+      system_subtitle: brandForm.system_subtitle.trim(),
+      low_stock_default: Number(brandForm.low_stock_default) || 0
+    })
+    await loadSettings()
+    toast('系统设置已更新')
+  } catch (err) {
+    toast(err.message || '保存失败', 'error')
+  } finally {
+    savingBrand.value = false
+  }
+}
+
+async function changePassword() {
+  if (!passwordForm.oldPassword || !passwordForm.newPassword) return toast('请填写完整密码', 'error')
+  if (passwordForm.newPassword.length < 6) return toast('新密码至少 6 位', 'error')
+  if (passwordForm.newPassword !== passwordForm.confirm) return toast('两次输入的新密码不一致', 'error')
+  savingPassword.value = true
+  try {
+    await api.post('/auth/password', {
+      oldPassword: passwordForm.oldPassword,
+      newPassword: passwordForm.newPassword
+    })
+    toast('密码修改成功，请牢记新密码')
+    passwordForm.oldPassword = ''
+    passwordForm.newPassword = ''
+    passwordForm.confirm = ''
+  } catch (err) {
+    toast(err.message || '修改失败', 'error')
+  } finally {
+    savingPassword.value = false
+  }
+}
+
+async function loadUsers() {
+  try {
+    users.value = await api.get('/users')
+  } catch (err) {
+    toast(err.message || '加载成员失败', 'error')
+  }
+}
+
+function openCreateUser() {
+  userEditing.value = null
+  Object.assign(userForm, { username: '', name: '', password: '', role: 'staff', active: 1 })
+  userOpen.value = true
+}
+
+function openEditUser(user) {
+  userEditing.value = user
+  Object.assign(userForm, {
+    username: user.username,
+    name: user.name,
+    password: '',
+    role: user.role,
+    active: user.active
+  })
+  userOpen.value = true
+}
+
+async function saveUser() {
+  if (!userEditing.value) {
+    if (!/^[a-zA-Z0-9_]{3,20}$/.test(userForm.username)) return toast('账号需为 3-20 位字母、数字或下划线', 'error')
+    if (userForm.password.length < 6) return toast('初始密码至少 6 位', 'error')
+  }
+  if (!userForm.name.trim()) return toast('请填写成员姓名', 'error')
+  if (userForm.password && userForm.password.length < 6) return toast('密码至少 6 位', 'error')
+  savingUser.value = true
+  try {
+    if (userEditing.value) {
+      await api.put(`/users/${userEditing.value.id}`, {
+        name: userForm.name.trim(),
+        role: userForm.role,
+        active: userForm.active,
+        password: userForm.password || undefined
+      })
+      toast('成员信息已更新')
+    } else {
+      await api.post('/users', {
+        username: userForm.username.trim(),
+        name: userForm.name.trim(),
+        role: userForm.role,
+        password: userForm.password
+      })
+      toast('成员账号已创建')
+    }
+    userOpen.value = false
+    await loadUsers()
+  } catch (err) {
+    toast(err.message || '保存失败', 'error')
+  } finally {
+    savingUser.value = false
+  }
+}
+
+function askDisable(user) {
+  disableTarget.value = user
+  disableOpen.value = true
+}
+
+async function toggleActive(user) {
+  if (user.active) {
+    askDisable(user)
+    return
+  }
+  try {
+    await api.put(`/users/${user.id}`, { active: 1 })
+    toast('成员已启用')
+    await loadUsers()
+  } catch (err) {
+    toast(err.message || '操作失败', 'error')
+  }
+}
+
+async function confirmDisable() {
+  if (!disableTarget.value) return
+  disabling.value = true
+  try {
+    await api.delete(`/users/${disableTarget.value.id}`)
+    toast('成员已停用')
+    disableOpen.value = false
+    await loadUsers()
+  } catch (err) {
+    toast(err.message || '操作失败', 'error')
+  } finally {
+    disabling.value = false
+  }
+}
+
+async function exportRecent(days) {
+  try {
+    await downloadCsv(
+      `/records/export?from=${daysAgoKey(days - 1)}&to=${dayKey()}`,
+      `进销存台账-近${days}天.csv`
+    )
+    toast('台账已导出')
+  } catch (err) {
+    toast(err.message || '导出失败', 'error')
+  }
+}
+
+async function backup() {
+  backingUp.value = true
+  try {
+    const res = await fetch('/api/backup', { credentials: 'same-origin' })
+    if (!res.ok) throw new Error('备份失败')
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `进销存备份-${dayKey()}.db`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 2000)
+    toast('数据库备份已开始下载')
+  } catch (err) {
+    toast(err.message || '备份失败', 'error')
+  } finally {
+    backingUp.value = false
+  }
+}
+
+const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
+</script>
+
+<template>
+  <div class="page-stack">
+    <section class="content-grid even settings-grid">
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>系统品牌</h3>
+            <p>系统名称会显示在登录页、侧边栏和浏览器标题</p>
+          </div>
+        </div>
+        <div class="brand-preview">
+          <BrandMark :size="48" />
+          <div>
+            <strong>{{ brandForm.system_name || '未命名系统' }}</strong>
+            <span>{{ brandForm.system_subtitle || '一句话介绍你的门店或仓库' }}</span>
+          </div>
+        </div>
+        <div class="form-stack">
+          <label class="field">
+            <span class="field-label">系统名称</span>
+            <input v-model="brandForm.system_name" type="text" maxlength="24" :disabled="!isAdmin" placeholder="如：轻舟进销存" />
+          </label>
+          <label class="field">
+            <span class="field-label">副标题</span>
+            <input v-model="brandForm.system_subtitle" type="text" maxlength="40" :disabled="!isAdmin" placeholder="如：让每一件货都心中有数" />
+          </label>
+          <label class="field">
+            <span class="field-label">默认预警库存</span>
+            <input v-model.number="brandForm.low_stock_default" type="number" min="0" step="1" :disabled="!isAdmin" />
+            <span class="field-hint">新建商品时的默认安全库存值</span>
+          </label>
+          <button v-if="isAdmin" type="button" class="btn btn-primary" :disabled="savingBrand" @click="saveBrand">
+            {{ savingBrand ? '保存中…' : '保存品牌设置' }}
+          </button>
+          <p v-else class="field-hint">仅管理员可修改系统品牌设置</p>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>账号安全</h3>
+            <p>当前账号：{{ store.user?.username }} · {{ roleLabel(store.user?.role) }}</p>
+          </div>
+        </div>
+        <div class="form-stack">
+          <label class="field">
+            <span class="field-label">原密码</span>
+            <input v-model="passwordForm.oldPassword" type="password" autocomplete="current-password" placeholder="请输入当前密码" />
+          </label>
+          <label class="field">
+            <span class="field-label">新密码</span>
+            <input v-model="passwordForm.newPassword" type="password" autocomplete="new-password" placeholder="至少 6 位" />
+          </label>
+          <label class="field">
+            <span class="field-label">确认新密码</span>
+            <input v-model="passwordForm.confirm" type="password" autocomplete="new-password" placeholder="再次输入新密码" />
+          </label>
+          <button type="button" class="btn btn-primary" :disabled="savingPassword" @click="changePassword">
+            {{ savingPassword ? '提交中…' : '修改密码' }}
+          </button>
+        </div>
+        <div class="sync-info">
+          <span class="sync-icon" :class="{ online: store.online }"><AppIcon name="sync" :size="17" /></span>
+          <div>
+            <p>{{ store.online ? '三端实时同步已连接' : '同步通道未连接' }}</p>
+            <span>任何设备上的操作都会实时同步到其他端</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-ghost logout-btn" @click="logout">
+          <AppIcon name="logout" :size="17" /> 退出当前账号
+        </button>
+      </article>
+    </section>
+
+    <section v-if="isAdmin" class="card">
+      <div class="card-head">
+        <div>
+          <h3>成员管理</h3>
+          <p>管理员可添加操作员，多人协作共享同一份库存数据</p>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" @click="openCreateUser">
+          <AppIcon name="plus" :size="15" /> 新增成员
+        </button>
+      </div>
+      <div class="member-list">
+        <div v-for="user in users" :key="user.id" class="member-item">
+          <span class="avatar" :class="{ muted: !user.active }">{{ user.name.slice(0, 1) }}</span>
+          <div class="member-main">
+            <p class="member-name">
+              {{ user.name }}
+              <span class="badge" :class="user.role === 'admin' ? 'badge-green' : 'badge-muted'">{{ roleLabel(user.role) }}</span>
+              <span v-if="!user.active" class="badge badge-red">已停用</span>
+            </p>
+            <p class="member-sub">@{{ user.username }} · 创建于 {{ fmtDateTime(user.created_at) }}</p>
+          </div>
+          <div class="member-actions">
+            <button type="button" class="btn btn-ghost btn-sm" @click="openEditUser(user)">编辑</button>
+            <button v-if="user.id !== store.user.id" type="button" class="btn btn-ghost btn-sm" :class="{ danger: user.active }" @click="toggleActive(user)">
+              {{ user.active ? '停用' : '启用' }}
+            </button>
+            <span v-else class="member-self">当前账号</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card install-card">
+      <div class="card-head">
+        <div>
+          <h3>保存到桌面</h3>
+          <p>把系统添加到 iPhone、iPad 或安卓主屏幕，像原生应用一样打开</p>
+        </div>
+        <span class="install-badge"><AppIcon name="phone" :size="14" /> 桌面应用</span>
+      </div>
+      <div class="install-body">
+        <div class="install-preview">
+          <img :src="iconUrl" alt="应用图标" />
+          <div>
+            <strong>{{ store.settings.system_name }}</strong>
+            <span>图标与系统 Logo 同步 · 独立窗口运行</span>
+          </div>
+          <span class="install-status" :class="{ active: standalone }">{{ standalone ? '已安装' : '可安装' }}</span>
+        </div>
+        <div class="install-guide">
+          <template v-if="isIOS">
+            <div class="install-step">
+              <span>1</span>
+              <p>用 Safari 打开本系统，点击底部工具栏的「分享」按钮。</p>
+            </div>
+            <div class="install-step">
+              <span>2</span>
+              <p>在菜单中选择「添加到主屏幕」，确认名称后点击「添加」。</p>
+            </div>
+          </template>
+          <template v-else>
+            <div class="install-step">
+              <span>1</span>
+              <p>用 Chrome / Edge 打开本系统，点击地址栏右侧的安装图标。</p>
+            </div>
+            <div class="install-step">
+              <span>2</span>
+              <p>选择「安装应用」，桌面图标会自动使用系统 Logo。</p>
+            </div>
+          </template>
+          <p class="install-hint">
+            <AppIcon name="check" :size="14" />
+            桌面图标固定同步系统品牌 Logo，应用名称会同步当前「系统名称」。
+          </p>
+          <div class="install-actions">
+            <button v-if="installAvailable && !standalone" type="button" class="btn btn-primary btn-sm" @click="installApp">
+              立即安装
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" @click="copyLink">
+              <AppIcon name="file" :size="15" /> 复制访问链接
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section v-if="isAdmin" class="card storage-card">
+      <div class="card-head">
+        <div>
+          <h3>数据存储与持久化</h3>
+          <p>SQLite 数据库、自动快照与 S3 兼容云端对象存储</p>
+        </div>
+        <span class="storage-badge" :class="{ cloud: storage?.cloud.configured }">
+          {{ storage?.cloud.configured ? '云端同步已开启' : '云工作区持久化' }}
+        </span>
+      </div>
+      <div v-if="storage" class="storage-grid">
+        <div>
+          <span>数据引擎</span>
+          <p>{{ storage.local.engine }} · {{ fmtBytes(storage.local.dbSize) }}</p>
+        </div>
+        <div>
+          <span>本地快照</span>
+          <p>{{ storage.local.snapshotCount }} 个 · 最近 {{ fmtTs(storage.local.lastSnapshotAt) }}</p>
+        </div>
+        <div>
+          <span>云端存储</span>
+          <p>{{ storage.cloud.configured ? `${storage.cloud.bucket} / ${storage.cloud.prefix}` : '未配置 S3 兼容存储' }}</p>
+        </div>
+        <div>
+          <span>最近云端同步</span>
+          <p>{{ storage.cloud.configured ? fmtTs(storage.cloud.lastSyncAt) : '未开启' }}</p>
+        </div>
+      </div>
+      <p v-if="storage && !storage.cloud.configured" class="storage-note">
+        <AppIcon name="lock" :size="14" />
+        数据已持久化在云工作区数据库并自动生成快照。配置 S3 兼容对象存储后，可进一步启用异地云端备份与灾难恢复。
+      </p>
+      <p v-if="storage?.cloud.lastError" class="storage-error">
+        <AppIcon name="alert" :size="14" />{{ storage.cloud.lastError }}
+      </p>
+      <div class="storage-actions">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="storageBusy === 'backup'" @click="storageBackup">
+          <AppIcon name="layers" :size="15" /> {{ storageBusy === 'backup' ? '备份中…' : '立即备份' }}
+        </button>
+        <button
+          v-if="storage?.cloud.configured"
+          type="button"
+          class="btn btn-primary btn-sm"
+          :disabled="storageBusy === 'sync'"
+          @click="storageCloudSync"
+        >
+          <AppIcon name="sync" :size="15" /> {{ storageBusy === 'sync' ? '同步中…' : '立即同步云端' }}
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="storageLoading" @click="loadStorageStatus">
+          <AppIcon name="refresh" :size="15" /> 刷新状态
+        </button>
+      </div>
+    </section>
+
+    <section class="content-grid even settings-grid">
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>数据导出与备份</h3>
+            <p>台账可导出为 CSV，数据库可完整备份下载</p>
+          </div>
+        </div>
+        <div class="data-actions">
+          <button type="button" class="data-action" @click="exportRecent(30)">
+            <span class="data-icon tone-green"><AppIcon name="file" :size="19" /></span>
+            <span><strong>导出近 30 天台账</strong><em>CSV 表格，可用 Excel 打开</em></span>
+            <AppIcon name="download" :size="16" />
+          </button>
+          <button type="button" class="data-action" @click="exportRecent(90)">
+            <span class="data-icon tone-blue"><AppIcon name="file" :size="19" /></span>
+            <span><strong>导出近 90 天台账</strong><em>完整出入库与盘点明细</em></span>
+            <AppIcon name="download" :size="16" />
+          </button>
+          <button v-if="isAdmin" type="button" class="data-action" :disabled="backingUp" @click="backup">
+            <span class="data-icon tone-purple"><AppIcon name="layers" :size="19" /></span>
+            <span><strong>{{ backingUp ? '正在备份…' : '备份数据库' }}</strong><em>下载完整数据文件，妥善保管</em></span>
+            <AppIcon name="download" :size="16" />
+          </button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>关于系统</h3>
+            <p>{{ store.settings.system_name }}</p>
+          </div>
+        </div>
+        <div class="about-list">
+          <div><span>系统版本</span><p>1.0.0</p></div>
+          <div><span>数据存储</span><p>本地 SQLite 数据库</p></div>
+          <div><span>登录账号</span><p>{{ store.user?.username }}</p></div>
+          <div><span>管理账号</span><p>openlabadmin / 123456</p></div>
+          <div><span>演示账号</span><p>demo / 123456</p></div>
+          <div><span>同步方式</span><p>SSE 实时推送 · 三端一致</p></div>
+        </div>
+        <p class="about-tip">
+          <AppIcon name="lock" :size="14" />
+          数据保存在服务器本地，请定期使用「备份数据库」功能留存副本。
+        </p>
+      </article>
+    </section>
+
+    <BaseModal v-model="userOpen" size="sm" :title="userEditing ? '编辑成员' : '新增成员'">
+      <div class="form-stack">
+        <label class="field">
+          <span class="field-label">登录账号</span>
+          <input v-model="userForm.username" type="text" :disabled="Boolean(userEditing)" placeholder="3-20 位字母、数字或下划线" maxlength="20" />
+        </label>
+        <label class="field">
+          <span class="field-label">成员姓名</span>
+          <input v-model="userForm.name" type="text" placeholder="如：王强" maxlength="20" />
+        </label>
+        <label class="field">
+          <span class="field-label">{{ userEditing ? '重置密码（留空不修改）' : '初始密码' }}</span>
+          <input v-model="userForm.password" type="text" placeholder="至少 6 位" maxlength="40" />
+        </label>
+        <label class="field">
+          <span class="field-label">角色</span>
+          <select v-model="userForm.role">
+            <option value="staff">操作员 · 可开单与查看</option>
+            <option value="admin">管理员 · 可管理设置与成员</option>
+          </select>
+        </label>
+        <label v-if="userEditing" class="field switch-field">
+          <span>
+            <span class="field-label">账号状态</span>
+            <span class="field-hint">停用后成员将无法登录</span>
+          </span>
+          <button type="button" class="toggle" :class="{ on: userForm.active }" @click="userForm.active = userForm.active ? 0 : 1">
+            <span />
+          </button>
+        </label>
+      </div>
+      <template #footer>
+        <button type="button" class="btn btn-ghost" @click="userOpen = false">取消</button>
+        <button type="button" class="btn btn-primary" :disabled="savingUser" @click="saveUser">
+          {{ savingUser ? '保存中…' : '保存' }}
+        </button>
+      </template>
+    </BaseModal>
+
+    <ConfirmDialog
+      v-model="disableOpen"
+      title="停用成员"
+      :message="`确认停用「${disableTarget?.name || ''}」吗？停用后该账号将无法登录系统。`"
+      confirm-text="确认停用"
+      danger
+      :loading="disabling"
+      @confirm="confirmDisable"
+    />
+  </div>
+</template>

@@ -1,0 +1,355 @@
+import { DatabaseSync } from 'node:sqlite'
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { ROOT, DATA_DIR, UPLOAD_DIR, BACKUP_DIR, DB_PATH } from './paths.js'
+
+export { ROOT, DATA_DIR, UPLOAD_DIR, BACKUP_DIR, DB_PATH }
+
+fs.mkdirSync(UPLOAD_DIR, { recursive: true })
+fs.mkdirSync(BACKUP_DIR, { recursive: true })
+
+function restoreLocalSnapshotIfNeeded() {
+  if (fs.existsSync(DB_PATH) && fs.statSync(DB_PATH).size > 0) return
+  let latest = null
+  try {
+    const entries = fs
+      .readdirSync(BACKUP_DIR)
+      .filter((name) => name.endsWith('.db'))
+      .map((name) => {
+        const file = path.join(BACKUP_DIR, name)
+        return { file, time: fs.statSync(file).mtimeMs }
+      })
+      .sort((a, b) => b.time - a.time)
+    latest = entries[0] || null
+  } catch {
+    latest = null
+  }
+  if (!latest) return
+  for (const suffix of ['-wal', '-shm']) {
+    if (fs.existsSync(DB_PATH + suffix)) {
+      fs.renameSync(DB_PATH + suffix, `${DB_PATH}${suffix}.orphan-${Date.now()}`)
+    }
+  }
+  fs.copyFileSync(latest.file, DB_PATH)
+  console.log(`[db] 本地数据库缺失，已从快照恢复：${path.basename(latest.file)}`)
+}
+
+restoreLocalSnapshotIfNeeded()
+
+export const db = new DatabaseSync(DB_PATH)
+
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password TEXT NOT NULL,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'staff',
+    active INTEGER NOT NULL DEFAULT 1,
+    owner_id INTEGER,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL DEFAULT 0,
+    sku TEXT NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '未分类',
+    unit TEXT NOT NULL DEFAULT '件',
+    spec TEXT DEFAULT '',
+    barcode TEXT DEFAULT '',
+    sn TEXT DEFAULT '',
+    images TEXT DEFAULT '[]',
+    purchase_price REAL NOT NULL DEFAULT 0,
+    sale_price REAL NOT NULL DEFAULT 0,
+    stock REAL NOT NULL DEFAULT 0,
+    min_stock REAL NOT NULL DEFAULT 5,
+    image TEXT DEFAULT '',
+    note TEXT DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(owner_id, sku)
+  );
+
+  CREATE TABLE IF NOT EXISTS records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL DEFAULT 0,
+    no TEXT NOT NULL,
+    type TEXT NOT NULL,
+    product_id INTEGER NOT NULL,
+    product_name TEXT NOT NULL,
+    sku TEXT DEFAULT '',
+    unit TEXT DEFAULT '',
+    qty REAL NOT NULL,
+    unit_price REAL NOT NULL DEFAULT 0,
+    amount REAL NOT NULL DEFAULT 0,
+    cost_price REAL NOT NULL DEFAULT 0,
+    before_stock REAL NOT NULL DEFAULT 0,
+    after_stock REAL NOT NULL DEFAULT 0,
+    partner TEXT DEFAULT '',
+    note TEXT DEFAULT '',
+    photo TEXT DEFAULT '',
+    operator TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_records_created ON records(created_at);
+  CREATE INDEX IF NOT EXISTS idx_records_product ON records(product_id);
+  CREATE INDEX IF NOT EXISTS idx_records_type ON records(type);
+`)
+
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex')
+  const hash = crypto.scryptSync(String(password), salt, 32).toString('hex')
+  return `${salt}:${hash}`
+}
+
+export function verifyPassword(password, stored) {
+  try {
+    const [salt, hash] = String(stored).split(':')
+    const calc = crypto.scryptSync(String(password), salt, 32)
+    const target = Buffer.from(hash, 'hex')
+    return calc.length === target.length && crypto.timingSafeEqual(calc, target)
+  } catch {
+    return false
+  }
+}
+
+export function getSetting(key, fallback = '') {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)
+  return row ? row.value : fallback
+}
+
+export function setSetting(key, value) {
+  db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run(key, String(value))
+}
+
+export function getSettings(publicOnly = false) {
+  const rows = db.prepare('SELECT key, value FROM settings').all()
+  const out = {}
+  for (const row of rows) {
+    if (publicOnly && !['system_name', 'system_subtitle'].includes(row.key)) continue
+    out[row.key] = row.value
+  }
+  return out
+}
+
+function ensureSecret() {
+  if (!getSetting('auth_secret')) {
+    setSetting('auth_secret', crypto.randomBytes(32).toString('hex'))
+  }
+}
+
+function columnExists(table, column) {
+  return db
+    .prepare(`PRAGMA table_info(${table})`)
+    .all()
+    .some((item) => item.name === column)
+}
+
+function needsScopeMigration() {
+  return (
+    !columnExists('users', 'owner_id') ||
+    !columnExists('products', 'owner_id') ||
+    !columnExists('records', 'owner_id')
+  )
+}
+
+function backupBeforeMigration() {
+  const target = path.join(BACKUP_DIR, `pre-account-scope-${Date.now()}.db`)
+  db.prepare('VACUUM INTO ?').run(target)
+  console.log(`[db] 账号数据迁移前备份：${target}`)
+}
+
+function rebuildProductsWithOwner() {
+  db.exec(`
+    DROP TABLE IF EXISTS products_scope_new;
+    CREATE TABLE products_scope_new (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      owner_id INTEGER NOT NULL DEFAULT 0,
+      sku TEXT NOT NULL,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT '未分类',
+      unit TEXT NOT NULL DEFAULT '件',
+      spec TEXT DEFAULT '',
+      barcode TEXT DEFAULT '',
+      sn TEXT DEFAULT '',
+      images TEXT DEFAULT '[]',
+      purchase_price REAL NOT NULL DEFAULT 0,
+      sale_price REAL NOT NULL DEFAULT 0,
+      stock REAL NOT NULL DEFAULT 0,
+      min_stock REAL NOT NULL DEFAULT 5,
+      image TEXT DEFAULT '',
+      note TEXT DEFAULT '',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(owner_id, sku)
+    );
+
+    INSERT INTO products_scope_new (
+      id, owner_id, sku, name, category, unit, spec, barcode,
+      purchase_price, sale_price, stock, min_stock, image, note, active, created_at, updated_at
+    )
+    SELECT
+      id, 0, sku, name, category, unit, spec, barcode,
+      purchase_price, sale_price, stock, min_stock, image, note, active, created_at, updated_at
+    FROM products;
+
+    DROP TABLE products;
+    ALTER TABLE products_scope_new RENAME TO products;
+  `)
+}
+
+function migrateScopeSchema() {
+  if (!needsScopeMigration()) return
+  backupBeforeMigration()
+  db.exec('BEGIN')
+  try {
+    if (!columnExists('users', 'owner_id')) {
+      db.exec('ALTER TABLE users ADD COLUMN owner_id INTEGER')
+    }
+    if (!columnExists('records', 'owner_id')) {
+      db.exec('ALTER TABLE records ADD COLUMN owner_id INTEGER')
+    }
+    if (!columnExists('products', 'owner_id')) {
+      rebuildProductsWithOwner()
+    }
+    db.exec('COMMIT')
+    console.log('[db] 账号数据隔离结构迁移完成')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+}
+
+function ensureAccounts() {
+  const now = new Date().toISOString()
+  let legacy = db.prepare('SELECT * FROM users WHERE username = ?').get('admin')
+  let openlab = db.prepare('SELECT * FROM users WHERE username = ?').get('openlabadmin')
+
+  if (!openlab && legacy) {
+    db.prepare('UPDATE users SET username = ?, name = ?, role = ?, active = 1 WHERE id = ?').run(
+      'openlabadmin',
+      'openlabadmin',
+      'admin',
+      legacy.id
+    )
+    openlab = db.prepare('SELECT * FROM users WHERE id = ?').get(legacy.id)
+  }
+
+  if (!openlab) {
+    const info = db
+      .prepare(
+        'INSERT INTO users (username, password, name, role, active, owner_id, created_at) VALUES (?, ?, ?, ?, 1, NULL, ?)'
+      )
+      .run('openlabadmin', hashPassword('123456'), 'openlabadmin', 'admin', now)
+    openlab = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(info.lastInsertRowid))
+  } else if (openlab.role !== 'admin' || !openlab.active) {
+    db.prepare("UPDATE users SET role = 'admin', active = 1 WHERE id = ?").run(openlab.id)
+    openlab = db.prepare('SELECT * FROM users WHERE id = ?').get(openlab.id)
+  }
+
+  let demo = db.prepare('SELECT * FROM users WHERE username = ?').get('demo')
+  if (!demo) {
+    const info = db
+      .prepare(
+        'INSERT INTO users (username, password, name, role, active, owner_id, created_at) VALUES (?, ?, ?, ?, 1, NULL, ?)'
+      )
+      .run('demo', hashPassword('123456'), '演示账号', 'staff', now)
+    demo = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(info.lastInsertRowid))
+  }
+
+  db.prepare('UPDATE users SET owner_id = ? WHERE id = ?').run(openlab.id, openlab.id)
+  db.prepare('UPDATE users SET owner_id = ? WHERE id = ?').run(demo.id, demo.id)
+  db.prepare('UPDATE users SET owner_id = ? WHERE owner_id IS NULL OR owner_id = 0').run(openlab.id)
+
+  openlab = db.prepare('SELECT * FROM users WHERE id = ?').get(openlab.id)
+  demo = db.prepare('SELECT * FROM users WHERE id = ?').get(demo.id)
+  return { openlab, demo }
+}
+
+function assignLegacyDemoData(demoId) {
+  const products = db
+    .prepare('UPDATE products SET owner_id = ? WHERE owner_id IS NULL OR owner_id = 0')
+    .run(demoId)
+  const records = db
+    .prepare('UPDATE records SET owner_id = ? WHERE owner_id IS NULL OR owner_id = 0')
+    .run(demoId)
+  if (products.changes || records.changes) {
+    console.log(`[db] 已将历史演示数据归属到演示账号（商品 ${products.changes} 条，台账 ${records.changes} 条）`)
+  }
+}
+
+function migrateProductColumns() {
+  if (!columnExists('products', 'sn')) {
+    db.exec("ALTER TABLE products ADD COLUMN sn TEXT DEFAULT ''")
+  }
+  if (!columnExists('products', 'images')) {
+    db.exec("ALTER TABLE products ADD COLUMN images TEXT DEFAULT '[]'")
+  }
+  let rows = []
+  try {
+    rows = db
+      .prepare("SELECT id, image FROM products WHERE image <> '' AND (images IS NULL OR images = '' OR images = '[]')")
+      .all()
+  } catch {
+    rows = []
+  }
+  if (rows.length) {
+    const update = db.prepare('UPDATE products SET images = ? WHERE id = ?')
+    for (const row of rows) update.run(JSON.stringify([row.image]), row.id)
+  }
+}
+
+function seedSettings() {
+  ensureSecret()
+  if (!getSetting('system_name')) {
+    setSetting('system_name', '轻舟进销存')
+    setSetting('system_subtitle', '让每一件货都心中有数')
+    setSetting('low_stock_default', '5')
+  }
+}
+
+function initialize() {
+  migrateScopeSchema()
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_products_owner ON products(owner_id);
+    CREATE INDEX IF NOT EXISTS idx_records_owner ON records(owner_id, created_at);
+  `)
+  migrateProductColumns()
+  const { demo } = ensureAccounts()
+  assignLegacyDemoData(demo.id)
+  seedSettings()
+}
+
+initialize()
+
+export function makeDocumentNo(type, ownerId) {
+  const owner = Number(ownerId) || 0
+  const prefix = type === 'in' ? 'RK' : type === 'out' ? 'CK' : 'PD'
+  const dayKey = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10).replaceAll('-', '')
+  let seq = 1
+  let no = ''
+  do {
+    const row = db
+      .prepare('SELECT COUNT(*) AS c FROM records WHERE owner_id = ? AND no LIKE ?')
+      .get(owner, `${prefix}${dayKey}%`)
+    seq = Number(row.c) + 1
+    no = `${prefix}${dayKey}${String(seq).padStart(4, '0')}`
+  } while (db.prepare('SELECT 1 FROM records WHERE owner_id = ? AND no = ?').get(owner, no))
+  return no
+}
