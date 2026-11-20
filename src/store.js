@@ -1,12 +1,15 @@
 import { reactive } from 'vue'
 import { api } from './lib/api'
+import { applyBranding } from './lib/branding'
 
 export const store = reactive({
   user: null,
   settings: {
     system_name: '轻舟进销存',
     system_subtitle: '让每一件货都心中有数',
-    low_stock_default: '5'
+    low_stock_default: '5',
+    theme: 'mint',
+    logo: ''
   },
   products: [],
   tick: 0,
@@ -34,6 +37,7 @@ export async function loadSettings() {
   try {
     const data = await api.get('/settings')
     store.settings = { ...store.settings, ...data }
+    applyBranding(store.settings)
     if (data.system_name) {
       document.title = data.system_name
       const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]')
@@ -118,4 +122,12 @@ export function resetStore() {
   store.user = null
   store.products = []
   store.tick = 0
+  store.settings = {
+    system_name: '轻舟进销存',
+    system_subtitle: '让每一件货都心中有数',
+    low_stock_default: '5',
+    theme: 'mint',
+    logo: ''
+  }
+  applyBranding(store.settings)
 }

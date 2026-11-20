@@ -6,6 +6,16 @@ import { ROOT, DATA_DIR, UPLOAD_DIR, BACKUP_DIR, DB_PATH } from './paths.js'
 
 export { ROOT, DATA_DIR, UPLOAD_DIR, BACKUP_DIR, DB_PATH }
 
+export const DEFAULT_BRANDING = {
+  system_name: '轻舟进销存',
+  system_subtitle: '让每一件货都心中有数',
+  low_stock_default: '5',
+  theme: 'mint',
+  logo: ''
+}
+
+const BRANDING_KEYS = Object.keys(DEFAULT_BRANDING)
+
 fs.mkdirSync(UPLOAD_DIR, { recursive: true })
 fs.mkdirSync(BACKUP_DIR, { recursive: true })
 
@@ -59,6 +69,13 @@ db.exec(`
     value TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS user_settings (
+    owner_id INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT,
+    PRIMARY KEY (owner_id, key)
+  );
+
   CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner_id INTEGER NOT NULL DEFAULT 0,
@@ -67,6 +84,9 @@ db.exec(`
     category TEXT NOT NULL DEFAULT '未分类',
     unit TEXT NOT NULL DEFAULT '件',
     spec TEXT DEFAULT '',
+    model TEXT DEFAULT '',
+    params TEXT DEFAULT '',
+    description TEXT DEFAULT '',
     barcode TEXT DEFAULT '',
     sn TEXT DEFAULT '',
     images TEXT DEFAULT '[]',
@@ -141,9 +161,37 @@ export function getSettings(publicOnly = false) {
   const rows = db.prepare('SELECT key, value FROM settings').all()
   const out = {}
   for (const row of rows) {
-    if (publicOnly && !['system_name', 'system_subtitle'].includes(row.key)) continue
+    if (publicOnly && !['system_name', 'system_subtitle', 'theme', 'logo'].includes(row.key)) continue
     out[row.key] = row.value
   }
+  if (out.theme == null) out.theme = 'mint'
+  if (out.logo == null) out.logo = ''
+  return out
+}
+
+export function getUserSetting(ownerId, key, fallback = '') {
+  const row = db
+    .prepare('SELECT value FROM user_settings WHERE owner_id = ? AND key = ?')
+    .get(Number(ownerId) || 0, key)
+  return row ? row.value : fallback
+}
+
+export function setUserSetting(ownerId, key, value) {
+  db.prepare(
+    'INSERT INTO user_settings (owner_id, key, value) VALUES (?, ?, ?) ON CONFLICT(owner_id, key) DO UPDATE SET value = excluded.value'
+  ).run(Number(ownerId) || 0, key, String(value))
+}
+
+export function getUserSettings(ownerId) {
+  const rows = db
+    .prepare('SELECT key, value FROM user_settings WHERE owner_id = ?')
+    .all(Number(ownerId) || 0)
+  const out = { ...DEFAULT_BRANDING }
+  for (const row of rows) {
+    if (BRANDING_KEYS.includes(row.key)) out[row.key] = row.value
+  }
+  if (out.theme == null || !out.theme) out.theme = DEFAULT_BRANDING.theme
+  if (out.logo == null) out.logo = ''
   return out
 }
 
@@ -301,6 +349,15 @@ function migrateProductColumns() {
   if (!columnExists('products', 'images')) {
     db.exec("ALTER TABLE products ADD COLUMN images TEXT DEFAULT '[]'")
   }
+  if (!columnExists('products', 'model')) {
+    db.exec("ALTER TABLE products ADD COLUMN model TEXT DEFAULT ''")
+  }
+  if (!columnExists('products', 'params')) {
+    db.exec("ALTER TABLE products ADD COLUMN params TEXT DEFAULT ''")
+  }
+  if (!columnExists('products', 'description')) {
+    db.exec("ALTER TABLE products ADD COLUMN description TEXT DEFAULT ''")
+  }
   let rows = []
   try {
     rows = db
@@ -315,12 +372,19 @@ function migrateProductColumns() {
   }
 }
 
-function seedSettings() {
+function seedSettings(openlab) {
   ensureSecret()
   if (!getSetting('system_name')) {
-    setSetting('system_name', '轻舟进销存')
-    setSetting('system_subtitle', '让每一件货都心中有数')
-    setSetting('low_stock_default', '5')
+    setSetting('system_name', DEFAULT_BRANDING.system_name)
+    setSetting('system_subtitle', DEFAULT_BRANDING.system_subtitle)
+    setSetting('low_stock_default', DEFAULT_BRANDING.low_stock_default)
+  }
+  if (openlab?.id && !getSetting('branding_scope_migrated')) {
+    for (const key of BRANDING_KEYS) {
+      const value = getSetting(key)
+      if (value !== '') setUserSetting(openlab.id, key, value)
+    }
+    setSetting('branding_scope_migrated', '1')
   }
 }
 
@@ -331,9 +395,9 @@ function initialize() {
     CREATE INDEX IF NOT EXISTS idx_records_owner ON records(owner_id, created_at);
   `)
   migrateProductColumns()
-  const { demo } = ensureAccounts()
+  const { openlab, demo } = ensureAccounts()
   assignLegacyDemoData(demo.id)
-  seedSettings()
+  seedSettings(openlab)
 }
 
 initialize()

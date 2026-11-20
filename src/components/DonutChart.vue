@@ -8,7 +8,7 @@ const props = defineProps({
   valueFormatter: { type: Function, default: smartMoney },
   colors: {
     type: Array,
-    default: () => ['#5cc6a2', '#7aaef7', '#e7b25d', '#a78bfa', '#f0a3be', '#6dd3c7', '#f0b37a', '#94a3b8']
+    default: () => ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)', 'var(--chart-7)', 'var(--chart-8)']
   }
 })
 
@@ -41,7 +41,7 @@ const segments = computed(() => {
   <div class="donut-wrap">
     <div class="donut-figure">
       <svg viewBox="0 0 200 200" class="donut-svg">
-        <circle cx="100" cy="100" :r="radius" fill="none" stroke="#eef4f1" :stroke-width="thickness" />
+        <circle cx="100" cy="100" :r="radius" fill="none" stroke="var(--line)" :stroke-width="thickness" />
         <circle
           v-for="segment in segments"
           :key="segment.label"

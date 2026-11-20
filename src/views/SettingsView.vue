@@ -4,9 +4,11 @@ import { useRouter } from 'vue-router'
 import { api, downloadCsv } from '../lib/api'
 import { loadSettings, resetStore, store, toast } from '../store'
 import { daysAgoKey, dayKey, fmtDateTime } from '../lib/format'
-import { isIOSDevice, isStandalone } from '../lib/pwa'
+import { isIOSDevice, isMobileDevice, isStandalone } from '../lib/pwa'
+import { pickAndUpload } from '../lib/image'
+import { APP_VERSION, RELEASES } from '../lib/changelog'
+import { DEFAULT_LOGO, THEMES, themeInfo, themePreview } from '../lib/branding'
 import AppIcon from '../components/AppIcon.vue'
-import BrandMark from '../components/BrandMark.vue'
 import BaseModal from '../components/BaseModal.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 
@@ -16,9 +18,34 @@ const isAdmin = computed(() => store.user?.role === 'admin')
 const brandForm = reactive({
   system_name: store.settings.system_name || '轻舟进销存',
   system_subtitle: store.settings.system_subtitle || '',
-  low_stock_default: Number(store.settings.low_stock_default || 5)
+  low_stock_default: Number(store.settings.low_stock_default || 5),
+  theme: store.settings.theme || 'mint',
+  logo: store.settings.logo || ''
 })
 const savingBrand = ref(false)
+const versionOpen = ref(false)
+const uploadingLogo = ref(false)
+const brandLogo = computed(() => brandForm.logo || DEFAULT_LOGO)
+const brandTheme = computed(() => themeInfo(brandForm.theme))
+const brandPreview = computed(() => themePreview(brandForm.theme))
+
+async function uploadLogo() {
+  if (!isAdmin.value || uploadingLogo.value) return
+  uploadingLogo.value = true
+  try {
+    const url = await pickAndUpload()
+    if (url) brandForm.logo = url
+  } catch (err) {
+    toast(err.message || 'Logo 上传失败', 'error')
+  } finally {
+    uploadingLogo.value = false
+  }
+}
+
+function resetLogo() {
+  if (!isAdmin.value) return
+  brandForm.logo = ''
+}
 const backingUp = ref(false)
 
 const passwordForm = reactive({ oldPassword: '', newPassword: '', confirm: '' })
@@ -39,32 +66,60 @@ const storageBusy = ref('')
 
 const standalone = ref(isStandalone())
 const isIOS = computed(() => isIOSDevice())
-const installAvailable = ref(false)
+const isMobile = computed(() => isMobileDevice())
+const installGuideOpen = ref(false)
 const iconUrl = '/icons/icon-192-v4.png'
 let deferredPrompt = null
+
+const installSteps = computed(() => {
+  if (isIOS.value) {
+    return [
+      { title: '用 Safari 打开', text: '在 iPhone 或 iPad 的 Safari 中访问本系统。' },
+      { title: '点击分享按钮', text: '点击底部工具栏的「分享」，选择「添加到主屏幕」。' },
+      { title: '确认添加', text: '确认名称后点击「添加」，桌面即会出现应用图标。' }
+    ]
+  }
+  if (isMobile.value) {
+    return [
+      { title: '用浏览器打开', text: '在安卓手机上用 Chrome、Edge 等浏览器访问本系统。' },
+      { title: '打开菜单', text: '点击右上角菜单，选择「安装应用」或「添加到主屏幕」。' },
+      { title: '确认安装', text: '确认后桌面即会出现应用图标，可独立窗口运行。' }
+    ]
+  }
+  return [
+    { title: '使用 Chrome / Edge', text: '在电脑上用 Chrome 或 Edge 打开本系统。' },
+    { title: '点击安装图标', text: '点击地址栏右侧的安装图标，或打开浏览器菜单选择「安装应用」。' },
+    { title: '确认安装', text: '确认后即可从桌面或开始菜单直接打开，独立窗口运行。' }
+  ]
+})
 
 function onBeforeInstall(event) {
   event.preventDefault()
   deferredPrompt = event
-  installAvailable.value = true
 }
 
 function onInstalled() {
-  installAvailable.value = false
   standalone.value = true
+  installGuideOpen.value = false
   toast('已添加到桌面，可直接从主屏幕打开')
 }
 
 async function installApp() {
-  if (!deferredPrompt) return
-  deferredPrompt.prompt()
-  try {
-    await deferredPrompt.userChoice
-  } catch {
-    /* ignore */
+  if (standalone.value) {
+    toast('应用已安装，可直接从桌面打开', 'info')
+    return
   }
-  deferredPrompt = null
-  installAvailable.value = false
+  if (deferredPrompt) {
+    deferredPrompt.prompt()
+    try {
+      await deferredPrompt.userChoice
+    } catch {
+      /* ignore */
+    }
+    deferredPrompt = null
+    return
+  }
+  installGuideOpen.value = true
 }
 
 async function logout() {
@@ -159,7 +214,9 @@ async function saveBrand() {
     await api.put('/settings', {
       system_name: brandForm.system_name.trim(),
       system_subtitle: brandForm.system_subtitle.trim(),
-      low_stock_default: Number(brandForm.low_stock_default) || 0
+      low_stock_default: Number(brandForm.low_stock_default) || 0,
+      theme: brandForm.theme,
+      logo: brandForm.logo
     })
     await loadSettings()
     toast('系统设置已更新')
@@ -324,51 +381,93 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
 </script>
 
 <template>
-  <div class="page-stack">
+  <div class="page-stack settings-page">
     <section class="content-grid even settings-grid">
-      <article class="card">
+      <article class="card brand-card">
         <div class="card-head">
           <div>
             <h3>系统品牌</h3>
-            <p>系统名称会显示在登录页、侧边栏和浏览器标题</p>
+            <p>品牌与主题仅对当前账号工作区生效</p>
           </div>
+          <span class="brand-scope-badge">仅当前账号</span>
         </div>
-        <div class="brand-preview">
-          <BrandMark :size="48" />
-          <div>
-            <strong>{{ brandForm.system_name || '未命名系统' }}</strong>
-            <span>{{ brandForm.system_subtitle || '一句话介绍你的门店或仓库' }}</span>
+        <div class="brand-layout">
+          <div class="brand-main">
+            <div class="brand-fields">
+              <label class="field">
+                <span class="field-label">系统名称</span>
+                <input v-model="brandForm.system_name" type="text" maxlength="24" :disabled="!isAdmin" placeholder="如：轻舟进销存" />
+              </label>
+              <label class="field">
+                <span class="field-label">副标题</span>
+                <input v-model="brandForm.system_subtitle" type="text" maxlength="40" :disabled="!isAdmin" placeholder="如：让每一件货都心中有数" />
+              </label>
+              <label class="field">
+                <span class="field-label">默认预警库存</span>
+                <input v-model.number="brandForm.low_stock_default" type="number" min="0" step="1" :disabled="!isAdmin" title="新建商品时的默认安全库存值" />
+              </label>
+              <div class="field">
+                <span class="field-label">品牌 Logo</span>
+                <div class="logo-inline">
+                  <img :src="brandLogo" alt="品牌 Logo 预览" />
+                  <span class="logo-inline-name">{{ brandForm.logo ? '自定义 Logo' : '默认图标' }}</span>
+                  <button v-if="isAdmin" type="button" class="btn btn-ghost btn-sm" :disabled="uploadingLogo" @click="uploadLogo">
+                    <AppIcon name="camera" :size="14" /> {{ uploadingLogo ? '上传中…' : '上传' }}
+                  </button>
+                  <button v-if="isAdmin && brandForm.logo" type="button" class="btn btn-ghost btn-sm" @click="resetLogo">默认</button>
+                </div>
+              </div>
+              <label class="field brand-theme-field">
+                <span class="field-label">主题配色</span>
+                <div class="theme-select">
+                  <span class="theme-dot" :style="{ background: brandPreview }"></span>
+                  <select v-model="brandForm.theme" :disabled="!isAdmin">
+                    <option v-for="item in THEMES" :key="item.key" :value="item.key">
+                      {{ item.name }} · {{ item.description }}
+                    </option>
+                  </select>
+                </div>
+              </label>
+            </div>
+            <div class="brand-actions">
+              <span class="field-hint">Logo 会同步应用内标识、favicon 与登录页</span>
+              <template v-if="isAdmin">
+                <button type="button" class="btn btn-primary btn-sm" :disabled="savingBrand" @click="saveBrand">
+                  {{ savingBrand ? '保存中…' : '保存品牌设置' }}
+                </button>
+              </template>
+              <p v-else class="field-hint">仅管理员可修改系统品牌设置</p>
+            </div>
           </div>
-        </div>
-        <div class="form-stack">
-          <label class="field">
-            <span class="field-label">系统名称</span>
-            <input v-model="brandForm.system_name" type="text" maxlength="24" :disabled="!isAdmin" placeholder="如：轻舟进销存" />
-          </label>
-          <label class="field">
-            <span class="field-label">副标题</span>
-            <input v-model="brandForm.system_subtitle" type="text" maxlength="40" :disabled="!isAdmin" placeholder="如：让每一件货都心中有数" />
-          </label>
-          <label class="field">
-            <span class="field-label">默认预警库存</span>
-            <input v-model.number="brandForm.low_stock_default" type="number" min="0" step="1" :disabled="!isAdmin" />
-            <span class="field-hint">新建商品时的默认安全库存值</span>
-          </label>
-          <button v-if="isAdmin" type="button" class="btn btn-primary" :disabled="savingBrand" @click="saveBrand">
-            {{ savingBrand ? '保存中…' : '保存品牌设置' }}
-          </button>
-          <p v-else class="field-hint">仅管理员可修改系统品牌设置</p>
+          <aside class="brand-preview-panel" :style="{ background: brandPreview }">
+            <span class="brand-preview-label">实时预览</span>
+            <div class="brand-preview-card">
+              <img :src="brandLogo" alt="品牌 Logo" />
+              <div>
+                <strong>{{ brandForm.system_name || '未命名系统' }}</strong>
+                <span>{{ brandForm.system_subtitle || '一句话介绍你的门店或仓库' }}</span>
+              </div>
+            </div>
+            <div class="brand-theme-summary">
+              <span class="theme-dot" :style="{ background: brandPreview }"></span>
+              <div>
+                <strong>{{ brandTheme?.name }}</strong>
+                <span>{{ brandTheme?.description }}</span>
+              </div>
+            </div>
+            <p class="brand-preview-tip">当前账号独立配置，其他账号保持自己的品牌与主题。</p>
+          </aside>
         </div>
       </article>
 
-      <article class="card">
+      <article class="card account-card">
         <div class="card-head">
           <div>
             <h3>账号安全</h3>
             <p>当前账号：{{ store.user?.username }} · {{ roleLabel(store.user?.role) }}</p>
           </div>
         </div>
-        <div class="form-stack">
+        <div class="form-stack password-form">
           <label class="field">
             <span class="field-label">原密码</span>
             <input v-model="passwordForm.oldPassword" type="password" autocomplete="current-password" placeholder="请输入当前密码" />
@@ -381,9 +480,14 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
             <span class="field-label">确认新密码</span>
             <input v-model="passwordForm.confirm" type="password" autocomplete="new-password" placeholder="再次输入新密码" />
           </label>
-          <button type="button" class="btn btn-primary" :disabled="savingPassword" @click="changePassword">
-            {{ savingPassword ? '提交中…' : '修改密码' }}
-          </button>
+          <div class="account-actions">
+            <button type="button" class="btn btn-primary" :disabled="savingPassword" @click="changePassword">
+              {{ savingPassword ? '提交中…' : '修改密码' }}
+            </button>
+            <button type="button" class="btn btn-ghost logout-btn" @click="logout">
+              <AppIcon name="logout" :size="17" /> 退出当前账号
+            </button>
+          </div>
         </div>
         <div class="sync-info">
           <span class="sync-icon" :class="{ online: store.online }"><AppIcon name="sync" :size="17" /></span>
@@ -392,13 +496,10 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
             <span>任何设备上的操作都会实时同步到其他端</span>
           </div>
         </div>
-        <button type="button" class="btn btn-ghost logout-btn" @click="logout">
-          <AppIcon name="logout" :size="17" /> 退出当前账号
-        </button>
       </article>
     </section>
 
-    <section v-if="isAdmin" class="card">
+    <section v-if="isAdmin" class="card members-card">
       <div class="card-head">
         <div>
           <h3>成员管理</h3>
@@ -434,46 +535,32 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
       <div class="card-head">
         <div>
           <h3>保存到桌面</h3>
-          <p>把系统添加到 iPhone、iPad 或安卓主屏幕，像原生应用一样打开</p>
+          <p>添加到手机主屏幕或电脑桌面，像原生应用一样独立打开</p>
         </div>
         <span class="install-badge"><AppIcon name="phone" :size="14" /> 桌面应用</span>
       </div>
       <div class="install-body">
         <div class="install-preview">
-          <img :src="iconUrl" alt="应用图标" />
+          <img :src="store.settings.logo || iconUrl" alt="应用图标" />
           <div>
             <strong>{{ store.settings.system_name }}</strong>
             <span>图标与系统 Logo 同步 · 独立窗口运行</span>
           </div>
-          <span class="install-status" :class="{ active: standalone }">{{ standalone ? '已安装' : '可安装' }}</span>
+          <button type="button" class="install-status" :class="{ active: standalone }" @click="installApp">
+            {{ standalone ? '已安装' : '可安装' }}
+          </button>
         </div>
         <div class="install-guide">
-          <template v-if="isIOS">
-            <div class="install-step">
-              <span>1</span>
-              <p>用 Safari 打开本系统，点击底部工具栏的「分享」按钮。</p>
-            </div>
-            <div class="install-step">
-              <span>2</span>
-              <p>在菜单中选择「添加到主屏幕」，确认名称后点击「添加」。</p>
-            </div>
-          </template>
-          <template v-else>
-            <div class="install-step">
-              <span>1</span>
-              <p>用 Chrome / Edge 打开本系统，点击地址栏右侧的安装图标。</p>
-            </div>
-            <div class="install-step">
-              <span>2</span>
-              <p>选择「安装应用」，桌面图标会自动使用系统 Logo。</p>
-            </div>
-          </template>
+          <div v-for="(step, index) in installSteps" :key="index" class="install-step">
+            <span>{{ index + 1 }}</span>
+            <p><strong>{{ step.title }}</strong> · {{ step.text }}</p>
+          </div>
           <p class="install-hint">
             <AppIcon name="check" :size="14" />
             桌面图标固定同步系统品牌 Logo，应用名称会同步当前「系统名称」。
           </p>
           <div class="install-actions">
-            <button v-if="installAvailable && !standalone" type="button" class="btn btn-primary btn-sm" @click="installApp">
+            <button v-if="!standalone" type="button" class="btn btn-primary btn-sm" @click="installApp">
               立即安装
             </button>
             <button type="button" class="btn btn-ghost btn-sm" @click="copyLink">
@@ -539,7 +626,7 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
     </section>
 
     <section class="content-grid even settings-grid">
-      <article class="card">
+      <article class="card export-card">
         <div class="card-head">
           <div>
             <h3>数据导出与备份</h3>
@@ -565,7 +652,7 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
         </div>
       </article>
 
-      <article class="card">
+      <article class="card about-card" :class="{ 'about-side': !isAdmin }">
         <div class="card-head">
           <div>
             <h3>关于系统</h3>
@@ -573,10 +660,12 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
           </div>
         </div>
         <div class="about-list">
-          <div><span>系统版本</span><p>1.0.0</p></div>
+          <button type="button" class="about-version" @click="versionOpen = true">
+            <span>系统版本</span>
+            <p>v{{ APP_VERSION }}<em>查看记录</em></p>
+          </button>
           <div><span>数据存储</span><p>本地 SQLite 数据库</p></div>
           <div><span>登录账号</span><p>{{ store.user?.username }}</p></div>
-          <div><span>管理账号</span><p>openlabadmin / 123456</p></div>
           <div><span>演示账号</span><p>demo / 123456</p></div>
           <div><span>同步方式</span><p>SSE 实时推送 · 三端一致</p></div>
         </div>
@@ -635,5 +724,43 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
       :loading="disabling"
       @confirm="confirmDisable"
     />
+
+    <BaseModal v-model="versionOpen" size="md" title="版本记录" subtitle="轻舟进销存 · 更新日志">
+      <div class="release-list">
+        <article v-for="(release, index) in RELEASES" :key="release.version" class="release-item" :class="{ current: index === 0 }">
+          <div class="release-head">
+            <div class="release-version">
+              <span class="release-badge">v{{ release.version }}</span>
+              <span v-if="index === 0" class="release-current">当前版本</span>
+            </div>
+            <span class="release-date">{{ release.date }}</span>
+          </div>
+          <strong class="release-title">{{ release.title }}</strong>
+          <ul class="release-points">
+            <li v-for="point in release.highlights" :key="point">{{ point }}</li>
+          </ul>
+        </article>
+      </div>
+      <template #footer>
+        <button type="button" class="btn btn-primary" @click="versionOpen = false">知道了</button>
+      </template>
+    </BaseModal>
+
+    <BaseModal v-model="installGuideOpen" size="sm" title="安装到桌面">
+      <div class="install-guide modal-guide">
+        <div v-for="(step, index) in installSteps" :key="index" class="install-step">
+          <span>{{ index + 1 }}</span>
+          <p><strong>{{ step.title }}</strong> · {{ step.text }}</p>
+        </div>
+        <p class="install-hint">
+          <AppIcon name="check" :size="14" />
+          安装后桌面图标与应用名称会同步当前系统品牌。
+        </p>
+      </div>
+      <template #footer>
+        <button type="button" class="btn btn-ghost" @click="installGuideOpen = false">知道了</button>
+        <button type="button" class="btn btn-primary" @click="copyLink">复制访问链接</button>
+      </template>
+    </BaseModal>
   </div>
 </template>

@@ -1,4 +1,6 @@
-function buildPrompt(imageCount) {
+import { PRODUCT_CATEGORIES, normalizeCategory } from './categories.js'
+
+function buildPrompt(imageCount, categories = PRODUCT_CATEGORIES) {
   const intro =
     imageCount > 1
       ? `现在提供同一商品的 ${imageCount} 张包装图片，可能分别展示正面、背面、条码或 SN 标签。请综合所有图片合并提取信息，只输出一个 JSON 对象，不要输出解释、Markdown 或代码块。`
@@ -12,7 +14,7 @@ JSON 字段必须为：
 2. name 去掉“品名”“商品名称”“产品名称”“名称”等标签，只保留商品名。
 3. barcode 只填 8-14 位数字，不要填价格、日期或电话号码。
 4. sn 只在图片出现 SN、S/N、序列号、序列码等标识时填写，保留字母、数字和 - _ .。
-5. category 从 饮料、酒水、零食、日用、办公、数码、生鲜、其他 中选择最接近的一项。
+5. category 只能从以下分类中选择最接近的一项，并原样输出：${categories.join('、')}。
 6. unit 从 瓶、罐、箱、袋、盒、提、支、本、条、副、桶、套、件 中选择。
 7. purchase_price、sale_price 只填数字，不要货币符号；没有明确价格就留空。
 8. 同一字段在多张图中出现时，取最清晰、最完整的结果；相互冲突时优先采用文字更清晰的那张图。`
@@ -99,7 +101,7 @@ function cleanAmount(value) {
   return Number.isFinite(n) && n > 0 && n < 100000 ? +n.toFixed(2) : null
 }
 
-function sanitizeVisionFields(raw) {
+function sanitizeVisionFields(raw, categories = PRODUCT_CATEGORIES) {
   if (!raw || typeof raw !== 'object') return {}
   const fields = {}
   const name = cleanText(raw.name, 40)
@@ -120,7 +122,7 @@ function sanitizeVisionFields(raw) {
     .replace(/[^A-Za-z0-9._-]/g, '')
   if (sn.length >= 4) fields.sn = sn
 
-  const category = cleanText(raw.category, 10)
+  const category = normalizeCategory(cleanText(raw.category, 20), categories)
   if (category) fields.category = category
 
   const unit = cleanText(raw.unit, 8)
@@ -180,13 +182,14 @@ async function requestVision(provider, body) {
   throw lastError || new Error('vision_request_failed')
 }
 
-export async function extractProductFromImages(images = []) {
+export async function extractProductFromImages(images = [], options = {}) {
   const provider = readProvider()
   if (!provider) return null
   const list = images.filter((image) => image?.buffer?.length)
   if (!list.length) return null
 
-  const content = [{ type: 'text', text: buildPrompt(list.length) }]
+  const categories = Array.isArray(options.categories) && options.categories.length ? options.categories : PRODUCT_CATEGORIES
+  const content = [{ type: 'text', text: buildPrompt(list.length, categories) }]
   for (const image of list) {
     content.push({
       type: 'image_url',
@@ -216,7 +219,7 @@ export async function extractProductFromImages(images = []) {
     throw error
   }
   return {
-    fields: sanitizeVisionFields(raw),
+    fields: sanitizeVisionFields(raw, categories),
     model: payload.model || provider.model,
     provider: provider.name,
     imageCount: list.length

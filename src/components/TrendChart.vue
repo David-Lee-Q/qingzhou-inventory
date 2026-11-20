@@ -7,8 +7,8 @@ const props = defineProps({
   series: {
     type: Array,
     default: () => [
-      { key: 'inQty', label: '入库', color: '#5cc6a2' },
-      { key: 'outQty', label: '出库', color: '#7aaef7' }
+      { key: 'inQty', label: '入库', color: 'var(--chart-1)' },
+      { key: 'outQty', label: '出库', color: 'var(--chart-2)' }
     ]
   },
   unit: { type: String, default: '件' },
@@ -196,7 +196,7 @@ function formatValue(value) {
           :cx="xAt(hoverIndex)"
           :cy="s.points[hoverIndex]?.y"
           r="4.2"
-          fill="#fff"
+          fill="var(--surface)"
           :stroke="s.color"
           stroke-width="2.4"
         />

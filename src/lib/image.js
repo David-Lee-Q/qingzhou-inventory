@@ -73,10 +73,15 @@ export async function compressImage(file, maxSide = 1280, quality = 0.82) {
   return canvas.toDataURL('image/jpeg', quality)
 }
 
-export async function pickAndUpload({ camera = false } = {}) {
-  const file = await pickImage({ camera })
+export async function uploadImage(file) {
   if (!file) return null
   const dataUrl = await compressImage(file)
   const res = await api.post('/upload', { data: dataUrl })
   return res.url
+}
+
+export async function pickAndUpload({ camera = false } = {}) {
+  const file = await pickImage({ camera })
+  if (!file) return null
+  return uploadImage(file)
 }

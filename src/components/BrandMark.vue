@@ -1,12 +1,18 @@
 <script setup>
+import { computed } from 'vue'
+import { store } from '../store'
+import { DEFAULT_LOGO } from '../lib/branding'
+
 defineProps({
   size: { type: [Number, String], default: 44 }
 })
+
+const logoSrc = computed(() => store.settings.logo || DEFAULT_LOGO)
 </script>
 
 <template>
   <img
-    :src="'/icons/icon-v4.svg'"
+    :src="logoSrc"
     :width="size"
     :height="size"
     alt=""

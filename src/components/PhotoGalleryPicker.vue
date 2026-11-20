@@ -1,19 +1,24 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { pickAndUpload } from '../lib/image'
+import { pickImage, pickImages, uploadImage } from '../lib/image'
 import { showImage, toast } from '../store'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps({
   modelValue: { type: Array, default: () => [] },
-  max: { type: Number, default: 3 },
+  max: { type: Number, default: 6 },
   cover: { type: String, default: '' }
 })
 const emit = defineEmits(['update:modelValue', 'update:cover'])
 
-const uploading = ref(false)
+const pending = ref([])
+const uploadingCount = ref(0)
+const batchDone = ref(0)
+const batchTotal = ref(0)
 
+const uploading = computed(() => uploadingCount.value > 0)
 const images = computed(() => (Array.isArray(props.modelValue) ? props.modelValue : []).slice(0, props.max))
+const remaining = computed(() => Math.max(0, props.max - images.value.length - pending.value.length))
 
 watch(
   [images, () => props.cover],
@@ -34,26 +39,69 @@ function setCover(image) {
   emit('update:cover', image)
 }
 
-async function addImage(camera) {
-  if (uploading.value || images.value.length >= props.max) return
-  uploading.value = true
+function pendingSlot() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+async function addImages(camera = false) {
+  if (uploading.value || remaining.value <= 0) return
+  let files = []
   try {
-    const url = await pickAndUpload({ camera })
-    if (url) {
-      emit('update:modelValue', [...images.value, url].slice(0, props.max))
+    if (camera) {
+      const file = await pickImage({ camera: true })
+      if (file) files = [file]
+    } else {
+      files = await pickImages({ multiple: true })
     }
   } catch (err) {
-    toast(err.message || '照片上传失败', 'error')
-  } finally {
-    uploading.value = false
+    toast(err.message || '读取图片失败', 'error')
+    return
   }
+  files = files.slice(0, remaining.value)
+  if (!files.length) return
+
+  const slots = files.map(() => pendingSlot())
+  pending.value = [...pending.value, ...slots]
+  uploadingCount.value += files.length
+  batchTotal.value = files.length
+  batchDone.value = 0
+  let next = [...images.value]
+
+  await Promise.allSettled(
+    files.map(async (file, index) => {
+      try {
+        const url = await uploadImage(file)
+        if (url && !next.includes(url) && next.length < props.max) {
+          next = [...next, url]
+          emit('update:modelValue', next)
+        }
+      } catch (err) {
+        toast(err.message || '照片上传失败', 'error')
+      } finally {
+        const slot = slots[index]
+        pending.value = pending.value.filter((item) => item !== slot)
+        uploadingCount.value -= 1
+        batchDone.value += 1
+      }
+    })
+  )
 }
 
 async function replaceImage(index, camera) {
   if (uploading.value) return
-  uploading.value = true
+  let file = null
   try {
-    const url = await pickAndUpload({ camera })
+    file = await pickImage({ camera })
+  } catch (err) {
+    toast(err.message || '读取图片失败', 'error')
+    return
+  }
+  if (!file) return
+  uploadingCount.value += 1
+  batchTotal.value = 1
+  batchDone.value = 0
+  try {
+    const url = await uploadImage(file)
     if (url) {
       const next = [...images.value]
       next[index] = url
@@ -62,7 +110,8 @@ async function replaceImage(index, camera) {
   } catch (err) {
     toast(err.message || '照片上传失败', 'error')
   } finally {
-    uploading.value = false
+    uploadingCount.value -= 1
+    batchDone.value += 1
   }
 }
 
@@ -72,7 +121,7 @@ function removeImage(index) {
 </script>
 
 <template>
-  <div class="photo-gallery" :class="{ empty: images.length === 0 }">
+  <div class="photo-gallery" :class="{ empty: images.length === 0 && !pending.length }">
     <div v-for="(image, index) in images" :key="`${image}-${index}`" class="gallery-item">
       <button type="button" class="gallery-preview" title="查看照片" @click="showImage(image)">
         <img :src="image" alt="商品照片" />
@@ -100,16 +149,21 @@ function removeImage(index) {
       </div>
     </div>
 
-    <div v-if="images.length < max" class="gallery-add">
+    <div v-for="slot in pending" :key="slot" class="gallery-pending">
+      <AppIcon name="refresh" :size="22" class="spin" />
+      <span>上传中</span>
+    </div>
+
+    <div v-if="images.length + pending.length < max" class="gallery-add">
       <span class="gallery-add-icon">
         <AppIcon :name="uploading ? 'refresh' : 'camera'" :size="22" :class="{ spin: uploading }" />
       </span>
-      <strong>{{ uploading ? '上传中…' : '添加商品照片' }}</strong>
+      <strong>{{ uploading ? `上传中 ${batchDone}/${batchTotal}…` : '添加商品照片' }}</strong>
       <div class="gallery-add-actions">
-        <button type="button" :disabled="uploading" @click="addImage(true)">拍照</button>
-        <button type="button" :disabled="uploading" @click="addImage(false)">相册</button>
+        <button type="button" :disabled="uploading" @click="addImages(true)">拍照</button>
+        <button type="button" :disabled="uploading" @click="addImages(false)">相册多选</button>
       </div>
-      <em>{{ images.length }}/{{ max }} 张</em>
+      <em>{{ images.length }}/{{ max }} 张 · 相册可一次选多张</em>
     </div>
   </div>
 </template>

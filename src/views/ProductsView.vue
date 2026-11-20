@@ -58,16 +58,37 @@ const list = computed(() => {
     if (category.value && p.category !== category.value) return false
     if (lowOnly.value && p.stock > p.min_stock) return false
     if (!keyword) return true
-    return [p.name, p.sku, p.barcode, p.sn, p.category].some((v) =>
+    return [p.name, p.sku, p.barcode, p.sn, p.category, p.model, p.params, p.description].some((v) =>
       String(v || '').toLowerCase().includes(keyword)
     )
   })
   items = [...items]
-  if (sortBy.value === 'stock') items.sort((a, b) => a.stock - b.stock)
+  const stock = (item) => Number(item.stock) || 0
+  const purchase = (item) => Number(item.purchase_price) || 0
+  if (sortBy.value === 'stock_asc') items.sort((a, b) => stock(a) - stock(b))
+  else if (sortBy.value === 'stock_desc') items.sort((a, b) => stock(b) - stock(a))
+  else if (sortBy.value === 'purchase_asc') items.sort((a, b) => purchase(a) - purchase(b))
+  else if (sortBy.value === 'purchase_desc') items.sort((a, b) => purchase(b) - purchase(a))
   else if (sortBy.value === 'value') items.sort((a, b) => b.stock_value - a.stock_value)
   else if (sortBy.value === 'name') items.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
   return items
 })
+
+const sortState = computed(() => {
+  const [field, dir] = String(sortBy.value).split('_')
+  return { field, dir: dir || '' }
+})
+
+function toggleSort(field) {
+  const asc = `${field}_asc`
+  const desc = `${field}_desc`
+  sortBy.value = sortBy.value === desc ? asc : desc
+}
+
+function sortIndicator(field) {
+  if (sortState.value.field !== field) return '↕'
+  return sortState.value.dir === 'asc' ? '↑' : '↓'
+}
 
 const adjustDiff = computed(() => {
   if (!adjustProduct.value) return 0
@@ -78,7 +99,7 @@ const detailImages = computed(() => {
   const product = detailProduct.value
   if (!product) return []
   const images = Array.isArray(product.images) && product.images.length ? product.images : product.image ? [product.image] : []
-  return images.slice(0, 3)
+  return images.slice(0, 6)
 })
 
 function openQuick(type, product = null) {
@@ -246,8 +267,11 @@ watch(
         </label>
         <select v-model="sortBy" class="select">
           <option value="updated">最近更新</option>
-          <option value="stock">库存从低到高</option>
-          <option value="value">库存价值从高到低</option>
+          <option value="stock_desc">库存从高到低</option>
+          <option value="stock_asc">库存从低到高</option>
+          <option value="purchase_desc">进价从高到低</option>
+          <option value="purchase_asc">进价从低到高</option>
+          <option value="value">库存成本从高到低</option>
           <option value="name">按名称排序</option>
         </select>
         <div class="segmented">
@@ -286,8 +310,26 @@ watch(
               <th>商品</th>
               <th>分类</th>
               <th>条码 / SN</th>
-              <th class="num">库存</th>
-              <th class="num">进价 / 售价</th>
+              <th class="num">
+                <button
+                  type="button"
+                  class="sort-header"
+                  :class="{ active: sortState.field === 'stock' }"
+                  @click="toggleSort('stock')"
+                >
+                  库存 <span class="sort-ind">{{ sortIndicator('stock') }}</span>
+                </button>
+              </th>
+              <th class="num">
+                <button
+                  type="button"
+                  class="sort-header"
+                  :class="{ active: sortState.field === 'purchase' }"
+                  @click="toggleSort('purchase')"
+                >
+                  进价 / 售价 <span class="sort-ind">{{ sortIndicator('purchase') }}</span>
+                </button>
+              </th>
               <th class="num">库存成本</th>
               <th>最近更新</th>
               <th class="actions-col">操作</th>
@@ -306,7 +348,7 @@ watch(
                       {{ item.name }}
                       <span v-if="item.active === 0" class="badge badge-muted">已停用</span>
                     </p>
-                    <p class="product-sub">{{ item.sku }} · {{ item.spec || item.unit }}</p>
+                    <p class="product-sub">{{ item.sku }} · {{ item.model || item.spec || item.unit }}</p>
                   </div>
                 </div>
               </td>
@@ -446,11 +488,12 @@ watch(
           <span v-if="detailProduct.active === 0" class="badge badge-muted">已停用</span>
           <span v-if="detailProduct.stock <= detailProduct.min_stock" class="badge badge-red">库存预警</span>
           <span v-else class="badge badge-green">库存正常</span>
-          <span class="badge badge-muted">{{ detailImages.length }}/3 张照片</span>
+          <span class="badge badge-muted">{{ detailImages.length }}/6 张照片</span>
         </div>
 
         <div class="pd-grid">
           <div><span>商品编码</span><p>{{ detailProduct.sku }}</p></div>
+          <div><span>型号</span><p>{{ detailProduct.model || '-' }}</p></div>
           <div><span>规格</span><p>{{ detailProduct.spec || '-' }}</p></div>
           <div><span>单位</span><p>{{ detailProduct.unit }}</p></div>
           <div><span>条形码</span><p>{{ detailProduct.barcode || '-' }}</p></div>
@@ -462,6 +505,16 @@ watch(
           <div><span>库存成本</span><p>{{ money(detailProduct.stock_value) }}</p></div>
           <div><span>零售货值</span><p>{{ money(detailProduct.retail_value) }}</p></div>
           <div><span>最近更新</span><p>{{ fmtDateTime(detailProduct.updated_at) }}</p></div>
+        </div>
+
+        <div v-if="detailProduct.params" class="detail-note">
+          <span>参数</span>
+          <p>{{ detailProduct.params }}</p>
+        </div>
+
+        <div v-if="detailProduct.description" class="detail-note">
+          <span>简介</span>
+          <p>{{ detailProduct.description }}</p>
         </div>
 
         <div v-if="detailProduct.note" class="detail-note">

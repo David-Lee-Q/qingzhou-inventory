@@ -88,3 +88,31 @@
 - Instructions:
   - 入库/出库提交必须包含照片；无照片时前端提交按钮禁用并提示，服务端 `POST /api/records` 返回 400
   - 商品期初库存大于 0 时必须至少上传一张商品照片，期初入库记录使用第一张商品照片作为凭证
+
+### 飞书通知与数据测试账号规则
+- Date: 2026-11-13
+- Context: 用户要求配置 openlabadmin 数据变动飞书通知，并强调测试不得污染主账号
+- Instructions:
+  - 飞书 Webhook 配置在未提交的 `.env` 中：`FEISHU_WEBHOOK_URL`、`FEISHU_NOTIFY_ACCOUNT=openlabadmin`；不要把真实 Webhook 写入代码或提交到仓库
+  - 仅在 openlabadmin 工作区（owner_id 对应账号）发生商品新增/编辑/停用、库存盘点、入库/出库单据时发送飞书通知；demo 工作区变动不发送
+  - 绝对不要使用 openlabadmin 账号做功能测试或数据测试；需要修改数据时只能使用 demo/试用账号，测试后清理测试数据
+  - 测试飞书通知时使用 `sendFeishuTest('演示账号')` 直接发送测试消息，或使用 demo 账号操作，禁止通过 openlabadmin 制造测试数据
+
+### 飞书商品卡片与缩略图
+- Date: 2026-11-13
+- Context: 新增商品通知改为完整信息卡片
+- Instructions:
+  - 新增商品通知使用飞书互动卡片，包含商品全部字段、备注、操作人与创建时间
+  - 卡片内嵌图片需要 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` 获取 tenant_access_token 后调用图片上传接口换 `img_key`；只有 Webhook 时降级为「查看商品缩略图」按钮
+  - 卡片中的图片外链使用 `PUBLIC_BASE_URL` 拼接；测试只使用 demo 账号或 `sendFeishuProductCardTest`，不得修改 openlabadmin 数据
+
+### 品牌设置按账号隔离
+- Date: 2026-11-18
+- Context: Agent 将系统品牌配置改为仅对当前账号工作区生效时发现
+- Category: 工作流协作 / 环境配置
+- Instructions:
+  - 系统名称、副标题、默认预警库存、主题与 Logo 按 `owner_id` 存储在 `user_settings` 表；`settings` 表仅保留 `auth_secret` 等全局配置
+  - 登录后的 `/api/settings` 只返回当前账号工作区的品牌配置；未登录的 `/api/public`、PWA manifest 与登录页始终使用默认品牌
+  - 历史全局品牌配置在首次启动时自动迁移到 `openlabadmin` 工作区，其他账号保持默认
+  - 品牌设置仅管理员可修改；系统设置、修改密码、成员新增/编辑/停用均不发送飞书通知
+  - 做品牌设置验证时优先使用隔离服务（自定义 `PORT` 与 `DATA_DIR`）；验证后不要在生产 8000 上直接改主题或 Logo，避免影响用户正在使用的预览

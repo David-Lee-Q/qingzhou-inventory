@@ -1,6 +1,6 @@
 {
   "name": "qingzhou-inventory",
-  "version": "1.0.0",
+  "version": "1.6.1",
   "private": true,
   "description": "轻舟进销存 · 支持三端同步、语音开单与拍照记账的轻量进销存系统",
   "type": "module",

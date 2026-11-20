@@ -21,6 +21,9 @@ const form = reactive({
   category: '',
   unit: '件',
   spec: '',
+  model: '',
+  params: '',
+  description: '',
   barcode: '',
   sn: '',
   purchase_price: 0,
@@ -68,9 +71,9 @@ const ocrItems = computed(() => {
 })
 
 const categories = computed(() => {
-  const set = new Set(['饮料', '零食', '日用', '办公', '数码', '生鲜', '酒水', '其他'])
-  for (const item of store.settings.categories || []) set.add(item)
+  const set = new Set(store.settings.categories || [])
   for (const item of store.products) if (item.category) set.add(item.category)
+  if (form.category) set.add(form.category)
   return [...set]
 })
 
@@ -82,13 +85,16 @@ watch(
     const p = props.product
     form.name = p?.name || ''
     form.sku = p?.sku || ''
-    form.category = p?.category || ''
+    form.category = p?.category || '其他'
     form.unit = p?.unit || '件'
     form.spec = p?.spec || ''
+    form.model = p?.model || ''
+    form.params = p?.params || ''
+    form.description = p?.description || ''
     form.barcode = p?.barcode || ''
     form.sn = p?.sn || ''
     const images = Array.isArray(p?.images) && p.images.length ? p.images : (p?.image ? [p.image] : [])
-    form.images = images.slice(0, 3)
+    form.images = images.slice(0, 6)
     form.image = images.includes(p?.image) ? p.image : images[0] || ''
     form.purchase_price = p?.purchase_price ?? 0
     form.sale_price = p?.sale_price ?? 0
@@ -186,7 +192,7 @@ function applyOcr() {
       : []
   let addedImages = 0
   for (const url of recognizedImages) {
-    if (form.images.length >= 3) break
+    if (form.images.length >= 6) break
     if (!form.images.includes(url)) {
       form.images = [...form.images, url]
       addedImages += 1
@@ -232,8 +238,11 @@ async function submit() {
     const payload = {
       ...form,
       name: form.name.trim(),
+      model: form.model.trim(),
+      params: form.params.trim(),
+      description: form.description.trim(),
       sn: form.sn.trim(),
-      images: form.images.slice(0, 3),
+      images: form.images.slice(0, 6),
       image: form.images.includes(form.image) ? form.image : form.images[0] || '',
       category: form.category.trim() || '未分类',
       unit: form.unit.trim() || '件',
@@ -366,8 +375,8 @@ async function submit() {
     </div>
 
     <div class="product-media-block">
-      <span class="field-label">商品照片 <em>最多 3 张；默认第一张为封面/缩略图，可点星标更换</em></span>
-      <PhotoGalleryPicker v-model="form.images" :cover="form.image" :max="3" @update:cover="form.image = $event" />
+      <span class="field-label">商品照片 <em>最多 6 张；默认第一张为封面/缩略图，可点星标更换</em></span>
+      <PhotoGalleryPicker v-model="form.images" :cover="form.image" :max="6" @update:cover="form.image = $event" />
     </div>
 
     <div class="product-form">
@@ -386,10 +395,9 @@ async function submit() {
           </label>
           <label class="field" :class="{ autofilled: autoFilled.category }">
             <span class="field-label">分类</span>
-            <input v-model="form.category" list="category-options" type="text" placeholder="如：饮料" maxlength="20" />
-            <datalist id="category-options">
-              <option v-for="c in categories" :key="c" :value="c" />
-            </datalist>
+            <select v-model="form.category">
+              <option v-for="c in categories" :key="c" :value="c">{{ c }}</option>
+            </select>
           </label>
           <label class="field" :class="{ autofilled: autoFilled.unit }">
             <span class="field-label">单位</span>
@@ -434,6 +442,18 @@ async function submit() {
             <span class="readonly-value">{{ form.stock }} {{ form.unit }}</span>
           </label>
         </div>
+        <label class="field">
+          <span class="field-label">型号</span>
+          <input v-model="form.model" type="text" placeholder="如：KFR-35GW" maxlength="60" />
+        </label>
+        <label class="field">
+          <span class="field-label">参数</span>
+          <textarea v-model="form.params" rows="2" placeholder="如：1.5 匹、冷暖变频、一级能效" maxlength="300" />
+        </label>
+        <label class="field">
+          <span class="field-label">简介</span>
+          <textarea v-model="form.description" rows="2" placeholder="选填，简要说明商品用途、适用场景等" maxlength="500" />
+        </label>
         <label class="field">
           <span class="field-label">备注</span>
           <textarea v-model="form.note" rows="2" placeholder="选填，如存放位置、供货说明" maxlength="200" />

@@ -204,10 +204,6 @@ watch(
           <RouterLink to="/settings" class="icon-btn topbar-settings-link" title="系统设置">
             <AppIcon name="settings" :size="18" />
           </RouterLink>
-          <span class="sync-pill" :class="{ online: store.online }">
-            <span class="sync-dot" />
-            {{ store.online ? '实时同步' : '连接中' }}
-          </span>
           <button class="quick-btn quick-in" type="button" @click="openQuick('in')">
             <AppIcon name="arrow-in" :size="17" /><span>快捷入库</span>
           </button>

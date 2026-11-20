@@ -3,13 +3,14 @@ import { onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../lib/api'
 import { bootstrapSession, store, toast } from '../store'
+import { applyBranding } from '../lib/branding'
 import AppIcon from '../components/AppIcon.vue'
 import BrandMark from '../components/BrandMark.vue'
 
 const router = useRouter()
 const route = useRoute()
 
-const form = reactive({ username: 'openlabadmin', password: '123456' })
+const form = reactive({ username: 'demo', password: '123456' })
 const loading = ref(false)
 const error = ref('')
 const showPassword = ref(false)
@@ -25,6 +26,8 @@ const features = [
 onMounted(async () => {
   try {
     const data = await api.get('/public')
+    store.settings = { ...store.settings, ...data }
+    applyBranding(store.settings)
     Object.assign(brand, data, { system_name: data.system_name || brand.system_name })
     if (data.system_name) {
       document.title = `登录 · ${data.system_name}`
@@ -159,14 +162,6 @@ async function submit() {
         </form>
 
         <div class="account-quick">
-          <button type="button" class="demo-account" @click="fillAccount('openlabadmin')">
-            <span class="demo-icon"><AppIcon name="user" :size="16" /></span>
-            <span class="demo-text">
-              <strong>管理账号</strong>
-              <span>openlabadmin / 123456</span>
-            </span>
-            <span class="demo-action">一键填入</span>
-          </button>
           <button type="button" class="demo-account" @click="fillAccount('demo')">
             <span class="demo-icon"><AppIcon name="spark" :size="16" /></span>
             <span class="demo-text">
@@ -177,7 +172,7 @@ async function submit() {
           </button>
         </div>
 
-        <p class="login-note">openlabadmin 为管理账号，demo 为演示账号；演示数据仅属于 demo 账号</p>
+        <p class="login-note">使用演示账号体验完整的进销存流程，账号 demo / 123456</p>
       </div>
     </section>
   </div>
