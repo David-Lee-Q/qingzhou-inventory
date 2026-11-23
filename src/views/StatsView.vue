@@ -60,13 +60,12 @@ const cards = computed(() => [
 const series = computed(() =>
   metric.value === 'amount'
     ? [
-        { key: 'inAmount', label: '入库金额', color: 'var(--chart-1)' },
-        { key: 'outAmount', label: '销售金额', color: 'var(--chart-2)' },
-        { key: 'profit', label: '毛利', color: 'var(--chart-3)' }
+        { key: 'outAmount', label: '出库金额', color: 'var(--chart-2)' },
+        { key: 'inAmount', label: '入库金额', color: 'var(--chart-1)' }
       ]
     : [
-        { key: 'inQty', label: '入库数量', color: 'var(--chart-1)' },
-        { key: 'outQty', label: '出库数量', color: 'var(--chart-2)' }
+        { key: 'outQty', label: '出库数量', color: 'var(--chart-2)' },
+        { key: 'inQty', label: '入库数量', color: 'var(--chart-1)' }
       ]
 )
 

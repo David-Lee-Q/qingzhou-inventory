@@ -1234,7 +1234,7 @@ em {
 
 .sync-card.online .sync-dot,
 .sync-pill.online .sync-dot {
-  background: #2bd397;
+  background: var(--primary);
   box-shadow: 0 0 0 4px rgba(var(--primary-rgb), 0.18);
   animation: pulse 2s ease-in-out infinite;
 }
@@ -3954,7 +3954,7 @@ em {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #2bd397;
+  background: var(--primary);
   box-shadow: 0 0 0 4px rgba(var(--primary-rgb), 0.18);
 }
 

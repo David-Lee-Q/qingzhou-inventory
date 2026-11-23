@@ -7,8 +7,8 @@ const props = defineProps({
   series: {
     type: Array,
     default: () => [
-      { key: 'inQty', label: '入库', color: 'var(--chart-1)' },
-      { key: 'outQty', label: '出库', color: 'var(--chart-2)' }
+      { key: 'outQty', label: '出库', color: 'var(--chart-2)' },
+      { key: 'inQty', label: '入库', color: 'var(--chart-1)' }
     ]
   },
   unit: { type: String, default: '件' },
@@ -178,9 +178,11 @@ function formatValue(value) {
           {{ unit === '元' ? (tick.value >= 10000 ? (tick.value / 10000).toFixed(1) + '万' : Math.round(tick.value)) : Math.round(tick.value) }}
         </text>
       </g>
-      <g v-for="s in seriesData" :key="s.key">
+      <g v-for="s in seriesData" :key="`area-${s.key}`">
         <path :d="s.area" :fill="`url(#grad-${uid}-${s.key})`" />
-        <path :d="s.line" fill="none" :stroke="s.color" stroke-width="2.4" stroke-linecap="round" />
+      </g>
+      <g v-for="s in seriesData" :key="`line-${s.key}`">
+        <path :d="s.line" fill="none" :stroke="s.color" stroke-width="2.6" stroke-linecap="round" />
       </g>
       <g v-if="hoverIndex >= 0">
         <line

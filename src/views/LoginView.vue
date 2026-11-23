@@ -17,9 +17,11 @@ const showPassword = ref(false)
 const brand = reactive({ system_name: '轻舟进销存', system_subtitle: '让每一件货都心中有数' })
 
 const features = [
+  { icon: 'spark', title: 'AI 识图', desc: '拍包装自动提取名称、型号、条码与分类' },
+  { icon: 'mic', title: '语音开单', desc: '说一句话完成出入库与数量识别' },
+  { icon: 'camera', title: '拍照留档', desc: '商品最多 6 张照片，出入库凭证必传' },
   { icon: 'sync', title: '三端同步', desc: '电脑、平板、手机实时一致' },
-  { icon: 'mic', title: '语音开单', desc: '说一句话完成出入库' },
-  { icon: 'camera', title: '拍照记账', desc: '凭证与商品照片随手拍' },
+  { icon: 'display', title: '品牌主题', desc: '深色、纯白与跟随系统自由切换' },
   { icon: 'receipt', title: '台账可追溯', desc: '每一笔库存变动有据可查' }
 ]
 
@@ -84,9 +86,9 @@ async function submit() {
         </div>
 
         <div class="login-headline">
-          <p class="eyebrow"><span /> 轻量进销存 · 即开即用</p>
+          <p class="eyebrow"><span /> AI 进销存 · 即开即用</p>
           <h1>把库存管得<br />明明白白</h1>
-          <p class="login-desc">进货、销售、盘点、台账，一台设备开单，三端同步更新。语音和拍照让每一次操作都更轻松。</p>
+          <p class="login-desc">进货、销售、盘点、台账，一台设备开单，三端同步更新。AI 识图自动提取商品信息，语音与拍照让每一次操作都更轻松。</p>
         </div>
 
         <div class="feature-grid">
@@ -100,6 +102,7 @@ async function submit() {
         </div>
 
         <div class="visual-foot">
+          <span class="visual-pill"><AppIcon name="spark" :size="14" /> AI 识图</span>
           <span class="visual-pill"><i class="live-dot" /> 三端实时同步</span>
           <span class="visual-pill"><AppIcon name="lock" :size="14" /> 数据本地存储</span>
         </div>

@@ -53,3 +53,9 @@ data/
 
 # Runtime PID / logs
 run/
+
+# Documentation source assets
+docs/manual/images/
+docs/manual/images-jpg/
+docs/manual/legacy/
+.~lock.*
