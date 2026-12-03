@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { db, DB_PATH, BACKUP_DIR } from './db.js'
+import { db, DB_PATH, BACKUP_DIR, dbEngine } from './db.js'
 import {
   cloudConfigured,
   cloudInfo,
@@ -123,8 +123,8 @@ export function storageStatus() {
   return {
     mode: cloud.configured ? 'local+cloud' : 'local',
     local: {
-      engine: 'SQLite (WAL)',
-      dbSize: fileSize(DB_PATH) + fileSize(`${DB_PATH}-wal`),
+      engine: dbEngine === 'mysql' ? 'MySQL' : 'SQLite (WAL)',
+      dbSize: dbEngine === 'mysql' ? 0 : fileSize(DB_PATH) + fileSize(`${DB_PATH}-wal`),
       snapshotCount: summary.count,
       lastSnapshotAt: summary.last?.createdAt || null,
       snapshotIntervalMs: snapshotIntervalMs()

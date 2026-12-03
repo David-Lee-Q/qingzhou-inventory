@@ -575,7 +575,7 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
       <div class="card-head">
         <div>
           <h3>数据存储与持久化</h3>
-          <p>SQLite 数据库、自动快照与 S3 兼容云端对象存储</p>
+          <p>MySQL / SQLite 数据库、自动快照与 S3 兼容云端对象存储</p>
         </div>
         <span class="storage-badge" :class="{ cloud: storage?.cloud.configured }">
           {{ storage?.cloud.configured ? '云端同步已开启' : '云工作区持久化' }}
@@ -664,7 +664,7 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
             <span>系统版本</span>
             <p>v{{ APP_VERSION }}<em>查看记录</em></p>
           </button>
-          <div><span>数据存储</span><p>本地 SQLite 数据库</p></div>
+          <div><span>数据存储</span><p>MySQL / SQLite 数据库</p></div>
           <div><span>登录账号</span><p>{{ store.user?.username }}</p></div>
           <div><span>演示账号</span><p>demo / 123456</p></div>
           <div><span>同步方式</span><p>SSE 实时推送 · 三端一致</p></div>

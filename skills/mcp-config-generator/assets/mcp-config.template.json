@@ -1,0 +1,16 @@
+{
+  "name": "{{PROJECT_NAME}}",
+  "slug": "{{PROJECT_SLUG}}",
+  "provider": "{{PROVIDER}}",
+  "icon": "{{ICON_URL}}",
+  "tagline": "{{TAGLINE}}",
+  "enabled": true,
+  "mcp": {
+    "transport": "http",
+    "url": "{{MCP_URL}}",
+    "authType": "header",
+    "headers": {
+      "X-Api-Key": "{{PROJECT_API_KEY}}"
+    }
+  }
+}

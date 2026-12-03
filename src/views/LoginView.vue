@@ -11,6 +11,8 @@ const router = useRouter()
 const route = useRoute()
 
 const form = reactive({ username: 'demo', password: '123456' })
+const registerForm = reactive({ username: '', name: '', password: '', confirm: '' })
+const mode = ref('login')
 const loading = ref(false)
 const error = ref('')
 const showPassword = ref(false)
@@ -41,10 +43,48 @@ onMounted(async () => {
   }
 })
 
+function switchMode(next) {
+  mode.value = next
+  error.value = ''
+}
+
 function fillAccount(username) {
   form.username = username
   form.password = '123456'
   error.value = ''
+}
+
+async function submitRegister() {
+  if (loading.value) return
+  if (!/^1[3-9]\d{9}$/.test(registerForm.username.trim())) {
+    error.value = '请输入正确的 11 位手机号'
+    return
+  }
+  if (registerForm.password.length < 6) {
+    error.value = '密码至少 6 位'
+    return
+  }
+  if (registerForm.password !== registerForm.confirm) {
+    error.value = '两次输入的密码不一致'
+    return
+  }
+  loading.value = true
+  error.value = ''
+  try {
+    const user = await api.post('/auth/register', {
+      username: registerForm.username.trim(),
+      name: registerForm.name.trim(),
+      password: registerForm.password
+    })
+    store.user = user
+    await bootstrapSession()
+    toast('注册成功，已自动登录')
+    router.replace('/')
+  } catch (err) {
+    error.value = err.message || '注册失败，请稍后再试'
+  } finally {
+    loading.value = false
+  }
 }
 
 async function submit() {
@@ -122,12 +162,17 @@ async function submit() {
           </div>
         </div>
 
-        <div class="login-card-head">
-          <h2>账号登录</h2>
-          <p>登录后即可开始今天的进销存工作</p>
+        <div class="login-tabs">
+          <button type="button" :class="{ active: mode === 'login' }" @click="switchMode('login')">登录</button>
+          <button type="button" :class="{ active: mode === 'register' }" @click="switchMode('register')">注册</button>
         </div>
 
-        <form class="login-form" @submit.prevent="submit">
+        <div class="login-card-head">
+          <h2>{{ mode === 'login' ? '账号登录' : '注册账号' }}</h2>
+          <p>{{ mode === 'login' ? '登录后即可开始今天的进销存工作' : '注册后自动创建独立工作区，可立即开始管理' }}</p>
+        </div>
+
+        <form v-if="mode === 'login'" class="login-form" @submit.prevent="submit">
           <label class="field">
             <span class="field-label">账号</span>
             <span class="input-with-icon">
@@ -164,7 +209,53 @@ async function submit() {
           </button>
         </form>
 
-        <div class="account-quick">
+        <form v-else class="login-form" @submit.prevent="submitRegister">
+          <label class="field">
+            <span class="field-label">手机号</span>
+            <span class="input-with-icon">
+              <AppIcon name="phone" :size="17" />
+              <input v-model="registerForm.username" type="tel" inputmode="numeric" autocomplete="tel" placeholder="请输入 11 位手机号" maxlength="11" />
+            </span>
+          </label>
+          <label class="field">
+            <span class="field-label">姓名</span>
+            <span class="input-with-icon">
+              <AppIcon name="user" :size="17" />
+              <input v-model="registerForm.name" type="text" autocomplete="name" placeholder="选填，默认使用账号" maxlength="20" />
+            </span>
+          </label>
+          <label class="field">
+            <span class="field-label">密码</span>
+            <span class="input-with-icon">
+              <AppIcon name="lock" :size="17" />
+              <input v-model="registerForm.password" :type="showPassword ? 'text' : 'password'" autocomplete="new-password" placeholder="至少 6 位" />
+              <button type="button" class="input-action" aria-label="切换密码可见" @click="showPassword = !showPassword">
+                <AppIcon :name="showPassword ? 'eye-off' : 'eye'" :size="16" />
+              </button>
+            </span>
+          </label>
+          <label class="field">
+            <span class="field-label">确认密码</span>
+            <span class="input-with-icon">
+              <AppIcon name="lock" :size="17" />
+              <input v-model="registerForm.confirm" type="password" autocomplete="new-password" placeholder="再次输入密码" />
+            </span>
+          </label>
+
+          <Transition name="fade">
+            <p v-if="error" class="form-error"><AppIcon name="alert" :size="15" />{{ error }}</p>
+          </Transition>
+
+          <button type="submit" class="btn btn-primary login-submit" :disabled="loading">
+            <span v-if="loading" class="spinner" />
+            <template v-else>
+              创建账号
+              <AppIcon name="chevron-right" :size="17" />
+            </template>
+          </button>
+        </form>
+
+        <div v-if="mode === 'login'" class="account-quick">
           <button type="button" class="demo-account" @click="fillAccount('demo')">
             <span class="demo-icon"><AppIcon name="spark" :size="16" /></span>
             <span class="demo-text">
@@ -175,7 +266,7 @@ async function submit() {
           </button>
         </div>
 
-        <p class="login-note">使用演示账号体验完整的进销存流程，账号 demo / 123456</p>
+        <p v-if="mode === 'login'" class="login-note">使用演示账号体验完整的进销存流程，账号 demo / 123456</p>
       </div>
     </section>
   </div>

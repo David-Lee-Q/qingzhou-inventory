@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { ROOT, DATA_DIR, UPLOAD_DIR, BACKUP_DIR, DB_PATH } from './paths.js'
+import { readMysqlConfig } from './mysql-config.js'
+import { createMysqlSyncDatabase } from './mysql-sync.js'
 
 export { ROOT, DATA_DIR, UPLOAD_DIR, BACKUP_DIR, DB_PATH }
 
@@ -45,9 +47,13 @@ function restoreLocalSnapshotIfNeeded() {
   console.log(`[db] 本地数据库缺失，已从快照恢复：${path.basename(latest.file)}`)
 }
 
-restoreLocalSnapshotIfNeeded()
+const mysqlConfig = readMysqlConfig()
+const useMysql = Boolean(mysqlConfig)
 
-export const db = new DatabaseSync(DB_PATH)
+if (!useMysql) restoreLocalSnapshotIfNeeded()
+
+export const dbEngine = useMysql ? 'mysql' : 'sqlite'
+export const db = useMysql ? createMysqlSyncDatabase(mysqlConfig) : new DatabaseSync(DB_PATH)
 
 db.exec(`
   PRAGMA journal_mode = WAL;
@@ -74,6 +80,18 @@ db.exec(`
     key TEXT NOT NULL,
     value TEXT,
     PRIMARY KEY (owner_id, key)
+  );
+
+  CREATE TABLE IF NOT EXISTS mcp_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    key_hash VARCHAR(128) NOT NULL UNIQUE,
+    key_prefix VARCHAR(24) NOT NULL,
+    name VARCHAR(80) DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS products (

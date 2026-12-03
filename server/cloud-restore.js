@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import { DATA_DIR, DB_PATH } from './paths.js'
+import { mysqlConfigured } from './mysql-config.js'
 import {
   cloudConfigured,
   cloudInfo,
@@ -9,6 +10,10 @@ import {
 } from './cloud-store.js'
 
 async function main() {
+  if (mysqlConfigured()) {
+    console.log('[storage] MySQL 模式，跳过 SQLite 云端恢复')
+    return 0
+  }
   if (!cloudConfigured()) {
     console.log('[storage] 云端存储未配置，跳过云端恢复')
     return 0

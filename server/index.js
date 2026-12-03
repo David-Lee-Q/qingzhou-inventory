@@ -5,6 +5,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { parseProductText, runOcr } from './ocr.js'
 import { mergeCategories, normalizeCategory } from './categories.js'
+import { registerMcp } from './mcp.js'
 import { extractProductFromImages, mergeProductFields, visionConfigured, visionInfo } from './vision.js'
 import { parseVoiceWithAi, voiceAiConfigured, voiceAiInfo } from './voice-ai.js'
 import { feishuConfigured, notifyFeishu, notifyFeishuProductCreated } from './feishu.js'
@@ -45,6 +46,7 @@ function sanitizeLogo(value) {
 
 app.disable('x-powered-by')
 app.use(express.json({ limit: '12mb' }))
+registerMcp(app)
 
 const ok = (res, data) => res.json({ ok: true, data })
 const fail = (res, message, status = 400) => res.status(status).json({ ok: false, message })
@@ -107,7 +109,7 @@ function currentUser(req) {
 }
 
 app.use('/api', (req, res, next) => {
-  if (['/public', '/auth/login', '/auth/state'].includes(req.path)) return next()
+  if (['/public', '/auth/login', '/auth/register', '/auth/state'].includes(req.path)) return next()
   const user = currentUser(req)
   if (!user) return fail(res, '登录状态已失效，请重新登录', 401)
   req.user = user
@@ -208,6 +210,7 @@ function productPublic(row) {
 /* ------------------------------ 认证 ------------------------------ */
 
 const loginAttempts = new Map()
+const registerAttempts = new Map()
 
 app.get('/api/public', (req, res) => {
   ok(res, {
@@ -238,6 +241,49 @@ app.post('/api/auth/login', (req, res) => {
     return fail(res, '账号或密码不正确', 401)
   }
   loginAttempts.delete(key)
+  const token = signToken(user)
+  res.cookie('token', token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    maxAge: 7 * 86400000,
+    path: '/'
+  })
+  ok(res, { id: user.id, username: user.username, name: user.name, role: user.role })
+})
+
+app.post('/api/auth/register', (req, res) => {
+  const username = String(req.body?.username || '').trim()
+  const password = String(req.body?.password || '')
+  const name = String(req.body?.name || '').trim().slice(0, 20) || username
+  if (!/^1[3-9]\d{9}$/.test(username)) return fail(res, '请输入正确的 11 位手机号')
+  if (password.length < 6 || password.length > 64) return fail(res, '密码需为 6-64 位')
+  const key = req.ip || 'unknown'
+  const now = Date.now()
+  const attempt = registerAttempts.get(key) || { count: 0, first: now }
+  if (now - attempt.first > 60 * 60000) {
+    attempt.count = 0
+    attempt.first = now
+  }
+  if (attempt.count >= 10) return fail(res, '注册次数过多，请稍后再试', 429)
+  if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) return fail(res, '账号已存在', 409)
+
+  let userId
+  db.exec('BEGIN')
+  try {
+    const info = db
+      .prepare('INSERT INTO users (username, password, name, role, active, owner_id, created_at) VALUES (?, ?, ?, ?, 1, NULL, ?)')
+      .run(username, hashPassword(password), name, 'admin', nowISO())
+    userId = Number(info.lastInsertRowid)
+    db.prepare('UPDATE users SET owner_id = ? WHERE id = ?').run(userId, userId)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    if (/duplicate|unique/i.test(String(err.message || ''))) return fail(res, '账号已存在', 409)
+    return fail(res, '注册失败：' + err.message, 500)
+  }
+  attempt.count += 1
+  registerAttempts.set(key, attempt)
+  const user = db.prepare('SELECT id, username, name, role, active, owner_id FROM users WHERE id = ?').get(userId)
   const token = signToken(user)
   res.cookie('token', token, {
     httpOnly: true,
@@ -302,6 +348,31 @@ app.put('/api/settings', adminOnly, (req, res) => {
   }
   broadcast('settings')
   ok(res, settingsPayload(ownerId))
+})
+
+app.post('/api/mcp/key', adminOnly, (req, res) => {
+  const ownerId = ownerOf(req)
+  const raw = 'qzm_' + crypto.randomBytes(32).toString('hex')
+  const keyHash = crypto.createHash('sha256').update(raw).digest('hex')
+  const prefix = raw.slice(0, 12)
+  const name = String(req.body?.name || 'MCP 集成密钥').trim().slice(0, 80) || 'MCP 集成密钥'
+  const createdAt = nowISO()
+  db.prepare('INSERT INTO mcp_keys (owner_id, user_id, key_hash, key_prefix, name, active, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)')
+    .run(ownerId, req.user.id, keyHash, prefix, name, createdAt)
+  const base = String(req.headers.origin || process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '')
+  ok(res, {
+    key: raw,
+    prefix,
+    name,
+    createdAt,
+    mcpUrl: base ? `${base}/mcp?api_key=${raw}` : `/mcp?api_key=${raw}`
+  })
+})
+
+app.get('/api/mcp/key', adminOnly, (req, res) => {
+  const ownerId = ownerOf(req)
+  const rows = db.prepare('SELECT id, key_prefix, name, active, created_at, last_used_at FROM mcp_keys WHERE owner_id = ? ORDER BY id DESC').all(ownerId)
+  ok(res, rows)
 })
 
 /* ------------------------------ 商品 ------------------------------ */
@@ -802,11 +873,12 @@ app.get('/api/dashboard', (req, res) => {
   `).get(ownerId, ownerId)
 
   const days = Math.min(30, Math.max(7, Math.floor(num(req.query.days, 7))))
+  const trendStart = bjDayKey(days - 1)
   const trendRows = db.prepare(`SELECT date(created_at, '${BJ}') AS day, type,
       SUM(qty) AS qty, SUM(amount) AS amount
     FROM records
-    WHERE owner_id = ? AND date(created_at, '${BJ}') >= date('now', '${BJ}', ?)
-    GROUP BY day, type`).all(ownerId, `-${days - 1} days`)
+    WHERE owner_id = ? AND date(created_at, '${BJ}') >= ?
+    GROUP BY day, type`).all(ownerId, trendStart)
 
   const trend = []
   for (let i = days - 1; i >= 0; i -= 1) {
@@ -837,11 +909,12 @@ app.get('/api/dashboard', (req, res) => {
       ORDER BY (stock - min_stock) ASC, stock ASC LIMIT 6`)
     .all(ownerId)
     .map(productPublic)
+  const topStart = bjDayKey(29)
   const topProducts = db.prepare(`SELECT product_id, product_name, unit,
       SUM(qty) AS qty, SUM(amount) AS amount
     FROM records
-    WHERE owner_id = ? AND type = 'out' AND date(created_at, '${BJ}') >= date('now', '${BJ}', '-29 days')
-    GROUP BY product_id, product_name ORDER BY qty DESC LIMIT 5`).all(ownerId)
+    WHERE owner_id = ? AND type = 'out' AND date(created_at, '${BJ}') >= ?
+    GROUP BY product_id, product_name ORDER BY qty DESC LIMIT 5`).all(ownerId, topStart)
 
   ok(res, { summary, trend, categories, recent, lowStock, topProducts })
 })

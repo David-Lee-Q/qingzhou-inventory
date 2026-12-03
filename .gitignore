@@ -59,3 +59,9 @@ docs/manual/images/
 docs/manual/images-jpg/
 docs/manual/legacy/
 .~lock.*
+
+# Local database credentials
+.cosmocode/database.env
+
+# Generated skill archive
+mcp-config-generator.zip

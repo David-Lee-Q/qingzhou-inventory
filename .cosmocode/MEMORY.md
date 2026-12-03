@@ -116,3 +116,15 @@
   - 历史全局品牌配置在首次启动时自动迁移到 `openlabadmin` 工作区，其他账号保持默认
   - 品牌设置仅管理员可修改；系统设置、修改密码、成员新增/编辑/停用均不发送飞书通知
   - 做品牌设置验证时优先使用隔离服务（自定义 `PORT` 与 `DATA_DIR`）；验证后不要在生产 8000 上直接改主题或 Logo，避免影响用户正在使用的预览
+
+### MySQL 持久化与迁移
+- Date: 2026-11-23
+- Context: Agent 将本地 SQLite 数据迁移到平台 MySQL 并切换运行时数据层时发现
+- Category: 运维部署 / 构建方法
+- Instructions:
+  - MySQL 连接信息由 `.cosmocode/database.env` 提供；每次修改数据库相关代码前先读取该文件，禁止把账号密码写入源码或记忆
+  - 检测到 MySQL 配置时 `server/db.js` 使用 `server/mysql-sync.js` 的同步适配层；未配置时回退本地 SQLite
+  - 同步适配层通过 worker 连接 MySQL，负责 SQLite 语法转换、事务、`key`/`role` 保留字转义和 `VACUUM INTO` JSON 快照
+  - SQLite 数据迁移命令：`node server/migrate-sqlite-to-mysql.js`；迁移会清空同名表并按原 ID 导入用户、设置、商品与台账
+  - MySQL 模式下启动时跳过 SQLite 云端恢复；本地备份为 JSON 快照
+  - 修改数据层后用 demo 账号验证读、写、事务回滚与工作区隔离，再重启生产

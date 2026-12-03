@@ -1,6 +1,6 @@
 # 轻舟进销存
 
-轻舟进销存是一套面向中小门店与仓库的轻量进销存系统，基于 Vue 3 + Express + SQLite 构建，支持多账号数据隔离、电脑与手机实时同步、AI 识图、语音开单、库存台账和经营统计。
+轻舟进销存是一套面向中小门店与仓库的轻量进销存系统，基于 Vue 3 + Express + MySQL 构建，支持多账号数据隔离、电脑与手机实时同步、AI 识图、语音开单、库存台账和经营统计。
 
 当前版本：`1.6.3`
 
@@ -35,7 +35,10 @@
   - 7 套主题：薄荷绿、海盐蓝、暖沙棕、雾紫、深色、纯白、跟随系统
   - 账号安全、成员管理、桌面安装引导、数据存储、导出备份、版本记录
 - 数据持久化
-  - SQLite WAL、本地快照、S3 兼容云端同步与恢复
+  - MySQL 持久化、SQLite 回退、本地快照与 S3 兼容云端同步
+- 注册与账号
+  - 登录页支持手机号自助注册，注册后自动创建独立工作区和管理员账号
+  - 新账号的商品、库存、台账和品牌配置与其他账号隔离
 - 飞书通知
   - 仅出入库开单、库存盘点、商品维护发送通知
   - 系统设置、修改密码、成员操作不发送通知
@@ -43,13 +46,13 @@
 ## 技术栈
 
 - 前端：Vue 3、Vue Router、Vite
-- 后端：Express、Node.js `node:sqlite`
-- 数据：SQLite WAL、S3 兼容对象存储
+- 后端：Express、Node.js `node:sqlite`、`mysql2`
+- 数据：MySQL 8、SQLite 兼容回退、S3 兼容对象存储
 - 识别：Tesseract OCR、OpenAI 兼容视觉与文本模型
 - 通知：飞书群机器人 Webhook
 - PWA：Service Worker、桌面图标、favicon
 
-Node.js 需要支持内置 `node:sqlite`，建议使用 Node.js 22 或更高版本。
+Node.js 需要支持内置 `node:sqlite`，建议使用 Node.js 22 或更高版本。检测到 `.cosmocode/database.env` 时使用 MySQL；未配置时回退到本地 SQLite。
 
 ## 快速开始
 
@@ -95,7 +98,11 @@ npm run dev
 │   └── store.js            全局状态与实时同步
 ├── server/
 │   ├── index.js            API、认证、开单、库存、设置
-│   ├── db.js               SQLite 结构、迁移、账号初始化
+│   ├── db.js               数据入口、结构迁移、账号初始化
+│   ├── mysql-config.js     MySQL 配置读取
+│   ├── mysql-sync.js       同步 MySQL 适配层
+│   ├── mysql-worker.js     MySQL 查询工作线程
+│   ├── migrate-sqlite-to-mysql.js  SQLite 数据迁移脚本
 │   ├── categories.js       商品分类与归一化
 │   ├── ocr.js              本地 OCR 与字段解析
 │   ├── vision.js           视觉模型识别
@@ -106,7 +113,7 @@ npm run dev
 │   └── feishu.js           飞书通知与商品卡片
 ├── public/                 图标、Service Worker
 ├── docs/                   交付文档与使用说明书
-├── data/                   SQLite、上传图片、备份快照
+├── data/                   上传图片、备份快照（SQLite 回退数据库）
 ├── start.sh                生产构建与启动
 ├── stop.sh                 停止服务
 └── .env.example            环境变量模板
@@ -120,8 +127,9 @@ npm run dev
 
 | 变量 | 说明 |
 |---|---|
-| `DATA_DIR` | 数据目录，默认 `./data` |
+| `DATA_DIR` | 数据目录，默认 `./data`；MySQL 模式用于上传与快照 |
 | `PORT` | 服务端口，默认 `8000` |
+| `MYSQL_URL` / `MYSQL_HOST` / `MYSQL_PORT` / `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_DATABASE` | MySQL 连接信息，优先读取 `.cosmocode/database.env` |
 | `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | S3 兼容存储配置 |
 | `S3_ENDPOINT` / `S3_REGION` / `S3_PREFIX` / `S3_FORCE_PATH_STYLE` | S3 连接参数 |
 | `CLOUD_SYNC_INTERVAL_MS` | 云端同步间隔，默认 5 分钟 |
@@ -132,13 +140,32 @@ npm run dev
 | `FEISHU_NOTIFY_ACCOUNT` | 需要通知的账号，默认 `openlabadmin` |
 | `PUBLIC_BASE_URL` | 飞书卡片中的图片外链域名 |
 
+## 数据库与迁移
+
+- 首选数据库：MySQL 8，连接信息来自 `.cosmocode/database.env`
+- 未配置 MySQL 时回退到本地 SQLite：`data/inventory.db`
+- 上传图片：`data/uploads/`
+- 本地快照：`data/backups/`，MySQL 模式导出 JSON 快照
+- 迁移脚本：`node server/migrate-sqlite-to-mysql.js`
+- 已迁移数据：用户、设置、账号品牌、商品、库存台账
+
 ## 数据与备份
 
-- 数据库：`data/inventory.db`，使用 WAL 模式
-- 上传图片：`data/uploads/`
-- 本地快照：`data/backups/`
-- 配置 S3 后，系统会生成 `latest.db` 与每日快照，并在启动时按需恢复
-- 数据库缺失时，启动过程会优先尝试本地快照恢复
+- MySQL 模式下业务数据持久化在平台 MySQL
+- S3 配置后可同步对象存储；MySQL 模式启动时跳过 SQLite 云端恢复
+- 管理员可在系统设置中查看存储状态、创建快照与立即同步
+
+## MCP 服务
+
+项目内置远程 HTTP MCP，使用自定义 Header API Key 认证，提供只读查询工具。
+
+- 配置：`mcp/qingzhou-inventory.mcp.json`
+- 说明：`mcp/README.md`
+- 接口：`POST /mcp`
+- 认证：侧栏生成的 API Key（`?api_key=qzm_...`）、URL 账号密码、URL 令牌、账号密码双 Header，或 API Key（`X-Api-Key` / Bearer）
+- 环境变量：`MCP_API_KEY`、`MCP_OWNER_USERNAME`
+
+工具列表：`list_products`、`get_product`、`inventory_summary`、`list_categories`、`list_records`、`sales_summary`。
 
 ## 文档
 
