@@ -65,3 +65,7 @@ docs/manual/legacy/
 
 # Generated skill archive
 mcp-config-generator.zip
+
+# Local Git credentials
+.git-credentials
+gitlab-token.txt
