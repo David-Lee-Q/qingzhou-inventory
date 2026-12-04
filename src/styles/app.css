@@ -8525,3 +8525,209 @@ html[data-theme="black"] .rank-3 {
   color: var(--primary-700);
   box-shadow: var(--shadow-sm);
 }
+
+/* Barcode scanner */
+.barcode-scanner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.barcode-view {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #10151b;
+}
+
+.barcode-view video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.barcode-corner {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  border-color: var(--primary);
+  border-style: solid;
+  pointer-events: none;
+}
+
+.barcode-corner.tl {
+  left: 18px;
+  top: 18px;
+  border-width: 2px 0 0 2px;
+  border-radius: 6px 0 0 0;
+}
+
+.barcode-corner.tr {
+  right: 18px;
+  top: 18px;
+  border-width: 2px 2px 0 0;
+  border-radius: 0 6px 0 0;
+}
+
+.barcode-corner.bl {
+  left: 18px;
+  bottom: 18px;
+  border-width: 0 0 2px 2px;
+  border-radius: 0 0 0 6px;
+}
+
+.barcode-corner.br {
+  right: 18px;
+  bottom: 18px;
+  border-width: 0 2px 2px 0;
+  border-radius: 0 0 6px 0;
+}
+
+.barcode-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(16, 21, 27, 0.58);
+  color: #fff;
+  font-size: 12px;
+}
+
+.barcode-hint {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.barcode-error {
+  margin-top: 0;
+}
+
+.quick-scan-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quick-scan-row .search-field {
+  flex: 1;
+}
+
+.scan-picker-btn {
+  flex: none;
+  height: 46px;
+}
+
+.barcode-manual-row {
+  display: flex;
+  gap: 8px;
+}
+
+.barcode-manual-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.barcode-gallery-btn {
+  align-self: flex-start;
+}
+
+.mcp-key-page {
+  max-width: 980px;
+}
+
+.mcp-key-hero {
+  background: linear-gradient(115deg, var(--surface) 0%, var(--surface-2) 100%);
+}
+
+.mcp-key-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.mcp-key-intro strong {
+  display: block;
+  font-size: 13.5px;
+}
+
+.mcp-key-intro p {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.mcp-key-result {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(var(--primary-rgb), 0.28);
+  background: linear-gradient(120deg, var(--primary-soft), var(--surface));
+}
+
+.mcp-key-result-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.mcp-key-result-head strong {
+  font-size: 13.5px;
+}
+
+.mcp-key-result-head span {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.mcp-key-result .mcp-key-code {
+  background: var(--surface);
+}
+
+.mcp-key-result .mcp-key-actions {
+  margin-top: 10px;
+}
+
+.mcp-key-prefix {
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.mcp-key-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 36px 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.mcp-key-empty p {
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .mcp-key-intro {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mcp-key-result-head {
+    flex-direction: column;
+    gap: 4px;
+  }
+}

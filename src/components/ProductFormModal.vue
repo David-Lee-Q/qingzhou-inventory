@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { api } from '../lib/api'
 import { store, showImage, toast } from '../store'
 import { money } from '../lib/format'
@@ -14,6 +14,7 @@ const props = defineProps({
   product: { type: Object, default: null }
 })
 const emit = defineEmits(['update:modelValue', 'saved'])
+const BarcodeScanner = defineAsyncComponent(() => import('./BarcodeScanner.vue'))
 
 const form = reactive({
   name: '',
@@ -48,6 +49,8 @@ const FIELD_LABELS = {
   sale_price: '售价'
 }
 
+const scannerOpen = ref(false)
+const scanTarget = ref('barcode')
 const ocrLoading = ref(false)
 const ocrPreparing = ref(false)
 const ocrImages = ref([])
@@ -103,6 +106,19 @@ watch(
     form.note = p?.note || ''
   }
 )
+
+function openScanner(target) {
+  scanTarget.value = target
+  scannerOpen.value = true
+}
+
+function applyScan(value) {
+  const text = String(value || '').trim()
+  if (!text) return
+  if (scanTarget.value === 'barcode') form.barcode = text
+  else form.sn = text
+  toast(`已识别${scanTarget.value === 'barcode' ? '条形码' : ' SN 码'}：${text}`)
+}
 
 function resetOcr() {
   ocrImages.value = []
@@ -412,6 +428,9 @@ async function submit() {
             <span class="input-with-icon">
               <AppIcon name="barcode" :size="16" />
               <input v-model="form.barcode" type="text" placeholder="扫码或拍照自动识别" maxlength="40" />
+              <button type="button" class="input-action" title="扫码识别条形码" aria-label="扫码识别条形码" @click="openScanner('barcode')">
+                <AppIcon name="scan" :size="16" />
+              </button>
             </span>
           </label>
           <label class="field" :class="{ autofilled: autoFilled.sn }">
@@ -419,6 +438,9 @@ async function submit() {
             <span class="input-with-icon">
               <AppIcon name="tag" :size="16" />
               <input v-model="form.sn" type="text" placeholder="序列号 / Serial No." maxlength="64" />
+              <button type="button" class="input-action" title="扫码识别 SN 码" aria-label="扫码识别 SN 码" @click="openScanner('sn')">
+                <AppIcon name="scan" :size="16" />
+              </button>
             </span>
           </label>
           <label class="field">
@@ -467,4 +489,10 @@ async function submit() {
       </button>
     </template>
   </BaseModal>
+
+  <BarcodeScanner
+    v-model="scannerOpen"
+    :title="scanTarget === 'barcode' ? '扫描条形码' : '扫描 SN 码'"
+    @detected="applyScan"
+  />
 </template>

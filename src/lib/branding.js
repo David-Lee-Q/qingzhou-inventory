@@ -1,4 +1,4 @@
-export const DEFAULT_LOGO = '/icons/icon-v4.svg'
+export const DEFAULT_LOGO = '/icons/icon-512-v4.png'
 export const DEFAULT_APPLE_ICON = '/icons/apple-touch-icon-v4.png'
 
 export const THEMES = [

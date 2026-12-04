@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { api } from '../lib/api'
 import { loadProducts, store, toast } from '../store'
 import { money, qty as fmtQty } from '../lib/format'
@@ -9,6 +9,7 @@ import VoiceButton from '../components/VoiceButton.vue'
 import PhotoPicker from '../components/PhotoPicker.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import { findProductByCode } from '../lib/barcode'
 
 const type = ref('in')
 const keyword = ref('')
@@ -25,6 +26,8 @@ const currentVoiceAdded = ref([])
 const voiceRef = ref(null)
 const pendingType = ref('')
 const switchOpen = ref(false)
+const scanOpen = ref(false)
+const BarcodeScanner = defineAsyncComponent(() => import('../components/BarcodeScanner.vue'))
 
 const categories = computed(() => {
   const set = new Set()
@@ -51,6 +54,15 @@ const submitLabel = computed(() => (type.value === 'in' ? '确认入库' : '确�
 
 function priceFor(product) {
   return Number(type.value === 'in' ? product.purchase_price : product.sale_price) || 0
+}
+
+function onBarcodeScanned(code) {
+  const product = findProductByCode(store.products, code)
+  if (!product) {
+    toast(`未匹配到条码：${code}，请确认商品档案已填写该条形码或编码`, 'error')
+    return
+  }
+  addToCart(product)
 }
 
 function addToCart(product, quantity = 1, customPrice = null, silent = false) {
@@ -331,6 +343,9 @@ onMounted(loadProducts)
             <input v-model="keyword" type="text" placeholder="搜索商品名称 / 编码 / 条码" />
             <VoiceButton @result="keyword = $event" />
           </label>
+          <button type="button" class="btn btn-ghost btn-sm scan-picker-btn" @click="scanOpen = true">
+            <AppIcon name="scan" :size="16" /> 扫码
+          </button>
         </div>
         <div class="chip-row scroll-x">
           <button type="button" class="filter-chip" :class="{ active: !category }" @click="category = ''">全部</button>
@@ -464,6 +479,8 @@ onMounted(loadProducts)
         {{ submitting ? '提交中…' : submitLabel }}
       </button>
     </div>
+
+    <BarcodeScanner v-model="scanOpen" title="扫码开单" @detected="onBarcodeScanned" />
 
     <ConfirmDialog
       v-model="switchOpen"

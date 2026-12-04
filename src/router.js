@@ -50,6 +50,12 @@ const routes = [
     component: () => import('./views/SettingsView.vue'),
     meta: { title: '系统设置', icon: 'settings' }
   },
+  {
+    path: '/mcp-key',
+    name: 'mcp-key',
+    component: () => import('./views/McpKeyView.vue'),
+    meta: { title: 'MCP API Key', icon: 'lock' }
+  },
   { path: '/:pathMatch(.*)*', redirect: '/' }
 ]
 

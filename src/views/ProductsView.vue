@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { api } from '../lib/api'
 import { showImage, store, toast } from '../store'
 import { fmtDateTime, money, qty as fmtQty, smartMoney } from '../lib/format'
@@ -11,6 +11,7 @@ import PhotoPicker from '../components/PhotoPicker.vue'
 import QuickStockModal from '../components/QuickStockModal.vue'
 import ProductFormModal from '../components/ProductFormModal.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import { findProductByCode } from '../lib/barcode'
 
 const search = ref('')
 const category = ref('')
@@ -32,6 +33,8 @@ const adjustNote = ref('')
 const adjustPhoto = ref('')
 const adjusting = ref(false)
 
+const scanOpen = ref(false)
+const BarcodeScanner = defineAsyncComponent(() => import('../components/BarcodeScanner.vue'))
 const archiveOpen = ref(false)
 const archiveTarget = ref(null)
 const archiving = ref(false)
@@ -153,6 +156,15 @@ function openEdit(product) {
   formOpen.value = true
 }
 
+function onBarcodeScanned(code) {
+  const product = findProductByCode(activeProducts.value, code)
+  if (!product) {
+    toast(`未匹配到条码：${code}，请确认商品档案已填写该条形码或编码`, 'error')
+    return
+  }
+  openAdjust(product)
+}
+
 function openAdjust(product) {
   adjustProduct.value = product
   adjustStock.value = product.stock
@@ -265,6 +277,9 @@ watch(
           <input v-model="search" type="text" placeholder="搜索名称 / 编码 / 条码 / SN / 分类" />
           <VoiceButton @result="search = $event" />
         </label>
+        <button type="button" class="btn btn-ghost" @click="scanOpen = true">
+          <AppIcon name="scan" :size="16" /> 扫码盘点
+        </button>
         <select v-model="sortBy" class="select">
           <option value="updated">最近更新</option>
           <option value="stock_desc">库存从高到低</option>
@@ -585,6 +600,8 @@ watch(
         </button>
       </template>
     </BaseModal>
+
+    <BarcodeScanner v-model="scanOpen" title="扫码盘点" @detected="onBarcodeScanned" />
 
     <ConfirmDialog
       v-model="archiveOpen"

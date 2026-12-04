@@ -5,7 +5,7 @@ import { api, downloadCsv } from '../lib/api'
 import { loadSettings, resetStore, store, toast } from '../store'
 import { daysAgoKey, dayKey, fmtDateTime } from '../lib/format'
 import { isIOSDevice, isMobileDevice, isStandalone } from '../lib/pwa'
-import { pickAndUpload } from '../lib/image'
+import { downloadImageAsPng, pickAndUploadPng } from '../lib/image'
 import { APP_VERSION, RELEASES } from '../lib/changelog'
 import { DEFAULT_LOGO, THEMES, themeInfo, themePreview } from '../lib/branding'
 import AppIcon from '../components/AppIcon.vue'
@@ -33,7 +33,7 @@ async function uploadLogo() {
   if (!isAdmin.value || uploadingLogo.value) return
   uploadingLogo.value = true
   try {
-    const url = await pickAndUpload()
+    const url = await pickAndUploadPng()
     if (url) brandForm.logo = url
   } catch (err) {
     toast(err.message || 'Logo 上传失败', 'error')
@@ -45,6 +45,20 @@ async function uploadLogo() {
 function resetLogo() {
   if (!isAdmin.value) return
   brandForm.logo = ''
+}
+
+function safeFileName(name) {
+  const value = String(name || '轻舟进销存').replace(/[\\/:*?"<>|]/g, '_').trim()
+  return value || '轻舟进销存'
+}
+
+async function downloadLogo() {
+  try {
+    await downloadImageAsPng(brandLogo.value, `${safeFileName(brandForm.system_name)}.png`)
+    toast('Logo 已下载为 PNG')
+  } catch (err) {
+    toast(err.message || 'Logo 下载失败', 'error')
+  }
 }
 const backingUp = ref(false)
 
@@ -430,7 +444,10 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
               </label>
             </div>
             <div class="brand-actions">
-              <span class="field-hint">Logo 会同步应用内标识、favicon 与登录页</span>
+              <span class="field-hint">Logo 统一保存为 PNG，并同步应用内标识、favicon 与登录页</span>
+              <button type="button" class="btn btn-ghost btn-sm" @click="downloadLogo">
+                <AppIcon name="download" :size="14" /> 下载 Logo
+              </button>
               <template v-if="isAdmin">
                 <button type="button" class="btn btn-primary btn-sm" :disabled="savingBrand" @click="saveBrand">
                   {{ savingBrand ? '保存中…' : '保存品牌设置' }}

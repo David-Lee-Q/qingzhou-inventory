@@ -80,6 +80,63 @@ export async function uploadImage(file) {
   return res.url
 }
 
+function convertToPng(file, maxSide = 512) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      if (!file?.type?.startsWith('image/')) throw new Error('请选择图片文件')
+      const dataUrl = await readFile(file)
+      const image = await loadImage(dataUrl)
+      const naturalW = image.naturalWidth || image.width || 512
+      const naturalH = image.naturalHeight || image.height || 512
+      const scale = Math.min(1, maxSide / Math.max(naturalW, naturalH))
+      const width = Math.max(1, Math.round(naturalW * scale))
+      const height = Math.max(1, Math.round(naturalH * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      ctx.clearRect(0, 0, width, height)
+      ctx.drawImage(image, 0, 0, width, height)
+      resolve(canvas.toDataURL('image/png'))
+    } catch (err) {
+      reject(err)
+    }
+  })
+}
+
+export async function pickAndUploadPng({ maxSide = 512 } = {}) {
+  const file = await pickImage({ camera: false })
+  if (!file) return null
+  const dataUrl = await convertToPng(file, maxSide)
+  const res = await api.post('/upload', { data: dataUrl })
+  return res.url
+}
+
+export async function downloadImageAsPng(url, filename, { maxSide = 1024 } = {}) {
+  const image = await loadImage(url)
+  const naturalW = image.naturalWidth || image.width || 512
+  const naturalH = image.naturalHeight || image.height || 512
+  const scale = Math.min(1, maxSide / Math.max(naturalW, naturalH))
+  const width = Math.max(1, Math.round(naturalW * scale))
+  const height = Math.max(1, Math.round(naturalH * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  ctx.clearRect(0, 0, width, height)
+  ctx.drawImage(image, 0, 0, width, height)
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+  if (!blob) throw new Error('Logo 转换失败')
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 2000)
+}
+
 export async function pickAndUpload({ camera = false } = {}) {
   const file = await pickImage({ camera })
   if (!file) return null

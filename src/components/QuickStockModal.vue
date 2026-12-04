@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { api } from '../lib/api'
 import { parseStockCommands } from '../lib/voice'
 import { money, qty as fmtQty } from '../lib/format'
@@ -8,6 +8,7 @@ import BaseModal from './BaseModal.vue'
 import AppIcon from './AppIcon.vue'
 import VoiceButton from './VoiceButton.vue'
 import PhotoPicker from './PhotoPicker.vue'
+import { findProductByCode } from '../lib/barcode'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -29,6 +30,8 @@ const speechText = ref('')
 const voiceListening = ref(false)
 const voiceParsing = ref(false)
 const voiceRef = ref(null)
+const scanOpen = ref(false)
+const BarcodeScanner = defineAsyncComponent(() => import('./BarcodeScanner.vue'))
 
 watch(
   () => props.modelValue,
@@ -79,6 +82,16 @@ function selectProduct(product) {
   productId.value = product.id
   applyPrice(product)
   search.value = ''
+}
+
+function onBarcodeScanned(code) {
+  const product = findProductByCode(store.products, code)
+  if (!product) {
+    toast(`未匹配到条码：${code}，请确认商品档案已填写该条形码或编码`, 'error')
+    return
+  }
+  selectProduct(product)
+  toast(`已选择 ${product.name}`, 'info')
 }
 
 function step(delta) {
@@ -253,10 +266,15 @@ async function submit() {
     </div>
 
     <div v-else class="product-picker">
-      <label class="field search-field">
-        <AppIcon name="search" :size="17" />
-        <input v-model="search" type="text" placeholder="搜索商品名称 / 编码 / 条码" />
-      </label>
+      <div class="quick-scan-row">
+        <label class="field search-field grow">
+          <AppIcon name="search" :size="17" />
+          <input v-model="search" type="text" placeholder="搜索商品名称 / 编码 / 条码" />
+        </label>
+        <button type="button" class="btn btn-ghost btn-sm" @click="scanOpen = true">
+          <AppIcon name="scan" :size="16" /> 扫码
+        </button>
+      </div>
       <div class="picker-list">
         <button
           v-for="item in results"
@@ -322,4 +340,6 @@ async function submit() {
       </button>
     </template>
   </BaseModal>
+
+  <BarcodeScanner v-model="scanOpen" title="扫码选择商品" @detected="onBarcodeScanned" />
 </template>

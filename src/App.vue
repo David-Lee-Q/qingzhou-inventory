@@ -7,7 +7,6 @@ import AppIcon from './components/AppIcon.vue'
 import BrandMark from './components/BrandMark.vue'
 import ToastStack from './components/ToastStack.vue'
 import QuickStockModal from './components/QuickStockModal.vue'
-import BaseModal from './components/BaseModal.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -16,9 +15,6 @@ const quickOpen = ref(false)
 const userMenuOpen = ref(false)
 const quickType = ref('in')
 const quickProduct = ref(null)
-const mcpKeyOpen = ref(false)
-const mcpKeyLoading = ref(false)
-const mcpKeyData = ref(null)
 
 const isPublic = computed(() => Boolean(route.meta.public))
 const systemName = computed(() => store.settings.system_name || '轻舟进销存')
@@ -89,30 +85,6 @@ function openQuick(type = 'in', product = null) {
   quickType.value = type
   quickProduct.value = product
   quickOpen.value = true
-}
-
-async function generateMcpKey() {
-  if (mcpKeyLoading.value) return
-  mcpKeyLoading.value = true
-  try {
-    const data = await api.post('/mcp/key', {})
-    mcpKeyData.value = data
-    mcpKeyOpen.value = true
-    toast('MCP API Key 已生成')
-  } catch (err) {
-    toast(err.message || '生成失败', 'error')
-  } finally {
-    mcpKeyLoading.value = false
-  }
-}
-
-async function copyText(value, message = '已复制') {
-  try {
-    await navigator.clipboard.writeText(value)
-    toast(message)
-  } catch {
-    toast('复制失败，请手动选择复制', 'error')
-  }
 }
 
 async function logout() {
@@ -196,16 +168,10 @@ watch(
         </div>
       </nav>
 
-      <button
-        v-if="store.user?.role === 'admin'"
-        type="button"
-        class="mcp-key-btn"
-        :disabled="mcpKeyLoading"
-        @click="generateMcpKey"
-      >
+      <RouterLink v-if="store.user?.role === 'admin'" to="/mcp-key" class="mcp-key-btn">
         <AppIcon name="lock" :size="17" />
-        <span>{{ mcpKeyLoading ? '生成中…' : '生成 MCP API Key' }}</span>
-      </button>
+        <span>生成 MCP API Key</span>
+      </RouterLink>
 
       <div class="side-foot">
         <div class="sync-card" :class="{ online: store.online }">
@@ -304,21 +270,6 @@ watch(
         </template>
       </RouterLink>
     </nav>
-
-    <BaseModal v-model="mcpKeyOpen" size="sm" title="MCP API Key" subtitle="密钥只显示一次，请妥善保存">
-      <div v-if="mcpKeyData" class="mcp-key-body">
-        <p>用于外部平台通过 MCP 查询当前账号工作区数据。</p>
-        <code class="mcp-key-code">{{ mcpKeyData.key }}</code>
-        <div class="mcp-key-actions">
-          <button type="button" class="btn btn-primary btn-sm" @click="copyText(mcpKeyData.key, 'API Key 已复制')">复制 API Key</button>
-          <button type="button" class="btn btn-ghost btn-sm" @click="copyText(mcpKeyData.mcpUrl, 'MCP 地址已复制')">复制 MCP 地址</button>
-        </div>
-        <p class="mcp-key-url">{{ mcpKeyData.mcpUrl }}</p>
-      </div>
-      <template #footer>
-        <button type="button" class="btn btn-ghost" @click="mcpKeyOpen = false">关闭</button>
-      </template>
-    </BaseModal>
 
     <QuickStockModal v-model="quickOpen" :type="quickType" :product="quickProduct" />
 
