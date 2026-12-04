@@ -8731,3 +8731,37 @@ html[data-theme="black"] .rank-3 {
     gap: 4px;
   }
 }
+
+.account-quick {
+  margin-top: 12px;
+}
+
+.demo-account {
+  gap: 8px;
+  padding: 7px 10px;
+  margin-top: 0;
+  border-radius: 10px;
+}
+
+.demo-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+
+.demo-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.demo-text strong {
+  font-size: 11px;
+}
+
+.demo-text span {
+  font-size: 10.5px;
+}
+
+.demo-action {
+  font-size: 10.5px;
+}

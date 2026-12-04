@@ -10,7 +10,7 @@ import BrandMark from '../components/BrandMark.vue'
 const router = useRouter()
 const route = useRoute()
 
-const form = reactive({ username: 'demo', password: '123456' })
+const form = reactive({ username: '', password: '' })
 const registerForm = reactive({ username: '', name: '', password: '', confirm: '' })
 const mode = ref('login')
 const loading = ref(false)
@@ -266,7 +266,6 @@ async function submit() {
           </button>
         </div>
 
-        <p v-if="mode === 'login'" class="login-note">使用演示账号体验完整的进销存流程，账号 demo / 123456</p>
       </div>
     </section>
   </div>
