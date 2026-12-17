@@ -36,8 +36,8 @@ function readProvider() {
       endpoint: base.endsWith('/chat/completions') ? base : `${base}/chat/completions`,
       key,
       model,
-      timeoutMs: readNumber(process.env.GIFT_AI_TIMEOUT_MS, 25_000),
-      maxTokens: readNumber(process.env.GIFT_AI_MAX_TOKENS, 2400)
+      timeoutMs: readNumber(process.env.GIFT_AI_TIMEOUT_MS, 18_000),
+      maxTokens: readNumber(process.env.GIFT_AI_MAX_TOKENS, 1200)
     }
   }
   return null

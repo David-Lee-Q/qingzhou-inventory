@@ -1385,8 +1385,10 @@ app.post('/api/ai/gift-plan', async (req, res) => {
     )
     .all(ownerId)
   if (!products.length) return fail(res, '当前工作区暂无商品，无法匹配礼品方案', 404)
+  const startedAt = Date.now()
   try {
     const result = await planGift({ need, budget, products })
+    console.log(`[gift-plan] owner=${ownerId} budget=${budget} source=${result.source} plans=${result.plans.length} elapsed=${Date.now() - startedAt}ms`)
     if (!result.plans.length) return fail(res, '预算内暂无可搭配的商品，请调整需求或预算')
     ok(res, result)
   } catch (error) {
