@@ -58,6 +58,8 @@ function close() {
     emitted = true
     emit('update:modelValue', false)
   }
+  morphing.value = true
+  ready.value = false
   const anim = collapseAnim(island)
   anim.finished.then(finish).catch(finish)
   window.setTimeout(finish, 380)
@@ -96,10 +98,10 @@ function expandAnim(island) {
     : 'scale(0.3)'
   return island.animate(
     [
-      { transform: start, opacity: 0.35, borderRadius: '999px' },
-      { transform: 'translate(0, 0) scale(1, 1)', opacity: 1, borderRadius: '30px' }
+      { transform: start, opacity: 0.35 },
+      { transform: 'translate(0, 0) scale(1, 1)', opacity: 1 }
     ],
-    { duration: 500, easing: 'cubic-bezier(0.22, 1.28, 0.36, 1)', fill: 'both' }
+    { duration: 460, easing: 'cubic-bezier(0.22, 1.28, 0.36, 1)', fill: 'both' }
   )
 }
 
@@ -107,11 +109,10 @@ function collapseAnim(island) {
   const map = islandRect()
   const frames = map
     ? [
-        { transform: 'translate(0, 0) scale(1, 1)', opacity: 1, borderRadius: '30px' },
+        { transform: 'translate(0, 0) scale(1, 1)', opacity: 1 },
         {
           transform: `translate(${map.dx}px, ${map.dy}px) scale(${map.sx}, ${map.sy})`,
-          opacity: 0,
-          borderRadius: '999px'
+          opacity: 0
         }
       ]
     : [
@@ -119,40 +120,30 @@ function collapseAnim(island) {
         { transform: 'scale(0.92)', opacity: 0 }
       ]
   return island.animate(frames, {
-    duration: 300,
+    duration: 280,
     easing: 'cubic-bezier(0.4, 0, 0.7, 0.2)',
     fill: 'forwards'
   })
 }
 
-function beforeEnter(el) {
-  const island = islandOf(el)
-  if (!island) return
-  const anim = expandAnim(island)
-  anim.finished.then(() => {
-    island.style.cssText = ''
-  }).catch(() => {})
-}
+const morphing = ref(false)
+const ready = ref(false)
 
 function enter(el, done) {
   const island = islandOf(el)
   if (!island) return done()
   const anim = expandAnim(island)
-  anim.finished.then(done).catch(done)
-  window.setTimeout(done, 650)
+  const finish = () => {
+    morphing.value = false
+    ready.value = true
+    done()
+  }
+  anim.finished.then(finish).catch(finish)
+  window.setTimeout(finish, 650)
 }
-
-function beforeLeave(el) {
-  const island = islandOf(el)
-  if (!island) return
-  const anim = collapseAnim(island)
-  anim.finished.catch(() => {})
-}
-
-
 
 function leave(el, done) {
-  window.setTimeout(done, 320)
+  window.setTimeout(done, 300)
 }
 
 function afterLeave(el) {
@@ -165,6 +156,8 @@ watch(
   (open) => {
     document.body.classList.toggle('modal-open', open)
     if (open) {
+      morphing.value = true
+      ready.value = false
       window.addEventListener('keydown', onKey)
       need.value = ''
       budget.value = ''
@@ -237,14 +230,18 @@ function dismissConflict() {
   <Teleport to="body">
     <Transition
       name="ai-island"
-      @before-enter="beforeEnter"
       @enter="enter"
-      @before-leave="beforeLeave"
       @leave="leave"
       @after-leave="afterLeave"
     >
       <div v-if="modelValue" class="ai-island-mask" @click.self="close">
-        <div class="ai-island" role="dialog" aria-modal="true" aria-label="AI 选品">
+        <div
+          class="ai-island"
+          :class="{ 'ai-anim': morphing, 'ai-ready': ready }"
+          role="dialog"
+          aria-modal="true"
+          aria-label="AI 选品"
+        >
           <div class="ai-island-glow" aria-hidden="true"></div>
           <header class="ai-island-head">
             <div class="ai-island-brand">
