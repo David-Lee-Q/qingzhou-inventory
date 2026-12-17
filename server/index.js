@@ -1490,6 +1490,39 @@ app.post('/api/gift-plans', (req, res) => {
   })
 })
 
+app.put('/api/gift-plans/:id', (req, res) => {
+  const ownerId = ownerOf(req)
+  const id = Number(req.params.id)
+  if (!Number.isFinite(id) || id <= 0) return fail(res, '记录不存在', 404)
+  const existing = db.prepare('SELECT id FROM gift_plans WHERE id = ? AND owner_id = ?').get(id, ownerId)
+  if (!existing) return fail(res, '记录不存在或无权限', 404)
+  const tiers = readPlanTiers(req.body?.tiers)
+  if (!tiers.length) return fail(res, '方案至少需要一个奖项和商品')
+  const total = Math.round(tiers.reduce((sum, tier) => sum + tier.amount, 0) * 100) / 100
+  const quantity = tiers.reduce((sum, tier) => sum + tier.quantity, 0)
+  const title = String(req.body?.title || '').trim().slice(0, 30) || `${tiers.length}档奖项方案`
+  const reason = String(req.body?.reason || '').trim().slice(0, 80)
+  const need = String(req.body?.need || '').trim().slice(0, 300)
+  const budget = Number(req.body?.budget) || 0
+  const source = req.body?.source === 'manual' ? 'manual' : req.body?.source === 'ai' ? 'ai' : 'ai'
+  const now = nowISO()
+  db.prepare(
+    'UPDATE gift_plans SET title = ?, reason = ?, need = ?, budget = ?, total = ?, quantity = ?, source = ?, tiers = ?, updated_at = ? WHERE id = ? AND owner_id = ?'
+  ).run(title, reason, need, budget, total, quantity, source, JSON.stringify(tiers), now, id, ownerId)
+  ok(res, {
+    id,
+    title,
+    reason,
+    need,
+    budget,
+    total,
+    quantity,
+    source,
+    tiers,
+    created_at: now
+  })
+})
+
 app.delete('/api/gift-plans/:id', (req, res) => {
   const ownerId = ownerOf(req)
   const id = Number(req.params.id)

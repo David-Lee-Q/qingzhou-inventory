@@ -10150,3 +10150,29 @@ body.modal-open .ring-2 {
     text-align: left;
   }
 }
+
+.sel-field input.sel-budget-input,
+.sel-budget-input {
+  color: var(--red);
+  font-weight: 700;
+}
+
+.sel-budget-text {
+  color: var(--red);
+  font-weight: 700;
+}
+
+.sel-edit-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 12px;
+}
+
+.sel-edit-note .sel-link {
+  margin-left: auto;
+}

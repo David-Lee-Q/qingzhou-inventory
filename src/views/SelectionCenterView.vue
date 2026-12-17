@@ -11,6 +11,8 @@ const tab = ref('build')
 const records = ref([])
 const loadingRecords = ref(false)
 const saving = ref(false)
+const editingId = ref(null)
+const editingTitle = ref('')
 const deleteTarget = ref(null)
 const deleting = ref(false)
 const expanded = ref([])
@@ -148,6 +150,35 @@ function buildTiers() {
   return built
 }
 
+function resetForm() {
+  editingId.value = null
+  editingTitle.value = ''
+  form.need = ''
+  form.title = ''
+  form.budget = ''
+  tiers.value = [newTier(0), newTier(1)]
+}
+
+function startEdit(record) {
+  editingId.value = record.id
+  editingTitle.value = record.title
+  form.need = record.need || ''
+  form.title = record.title || ''
+  form.budget = record.budget ? String(record.budget) : ''
+  const source = Array.isArray(record.tiers) ? record.tiers : []
+  tiers.value = source.length
+    ? source.map((tier) => ({
+        award: tier.award || '',
+        items: (Array.isArray(tier.items) ? tier.items : []).map((item) => ({
+          product_id: item.product_id,
+          qty: item.qty
+        }))
+      }))
+    : [newTier(0), newTier(1)]
+  tab.value = 'build'
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
 async function savePlan() {
   if (saving.value) return
   const built = buildTiers()
@@ -156,18 +187,26 @@ async function savePlan() {
     return
   }
   saving.value = true
+  const payload = {
+    title: form.title.trim(),
+    need: form.need.trim(),
+    budget: budgetNum.value,
+    tiers: built
+  }
   try {
-    await api.post('/gift-plans', {
-      title: form.title.trim(),
-      reason: '自主搭配的活动奖品方案',
-      need: form.need.trim(),
-      budget: budgetNum.value,
-      source: 'manual',
-      tiers: built
-    })
-    toast('方案已保存到选品中心')
-    form.title = ''
-    tiers.value = [newTier(0), newTier(1)]
+    if (editingId.value) {
+      const record = records.value.find((item) => item.id === editingId.value)
+      payload.reason = record?.reason || '自主搭配的活动奖品方案'
+      payload.source = record?.source || 'manual'
+      await api.put(`/gift-plans/${editingId.value}`, payload)
+      toast('方案已更新')
+    } else {
+      payload.reason = '自主搭配的活动奖品方案'
+      payload.source = 'manual'
+      await api.post('/gift-plans', payload)
+      toast('方案已保存到选品中心')
+    }
+    resetForm()
     await loadRecords()
     tab.value = 'records'
   } catch (err) {
@@ -274,6 +313,11 @@ onMounted(() => {
     </div>
 
     <section v-if="tab === 'build'" class="sel-build">
+      <p v-if="editingId" class="sel-edit-note">
+        <AppIcon name="edit" :size="13" />
+        正在修改「{{ editingTitle }}」，保存后将覆盖原记录
+        <button type="button" class="sel-link" @click="resetForm">取消修改</button>
+      </p>
       <div class="sel-form">
         <label class="sel-field">
           <span>活动需求</span>
@@ -285,7 +329,7 @@ onMounted(() => {
         </label>
         <label class="sel-field sel-budget">
           <span>总预算（元）</span>
-          <input v-model="form.budget" type="number" min="0" placeholder="例如 500" />
+          <input v-model="form.budget" type="number" min="0" placeholder="例如 500" class="sel-budget-input" />
         </label>
       </div>
 
@@ -344,7 +388,7 @@ onMounted(() => {
           </span>
         </div>
         <button type="button" class="btn btn-primary" :disabled="saving || !pickedCount" @click="savePlan">
-          {{ saving ? '保存中…' : '保存方案' }}
+          {{ saving ? '保存中…' : editingId ? '保存修改' : '保存方案' }}
         </button>
       </div>
     </section>
@@ -364,7 +408,8 @@ onMounted(() => {
           <span class="sel-record-total">{{ money(record.total) }}</span>
         </header>
         <p class="sel-record-meta">
-          {{ record.need || '未填写活动需求' }} · 预算 {{ money(record.budget) }} · 共 {{ record.quantity }} 件 ·
+          {{ record.need || '未填写活动需求' }} ·
+          <span class="sel-budget-text">预算 {{ money(record.budget) }}</span> · 共 {{ record.quantity }} 件 ·
           {{ fmtFullDateTime(record.created_at) }}
         </p>
         <div class="sel-record-tiers">
@@ -376,6 +421,10 @@ onMounted(() => {
           <button type="button" class="sel-link" @click="toggleExpand(record.id)">
             <AppIcon :name="expanded.includes(record.id) ? 'eye' : 'eye'" :size="13" />
             {{ expanded.includes(record.id) ? '收起明细' : '查看明细' }}
+          </button>
+          <button type="button" class="sel-link" @click="startEdit(record)">
+            <AppIcon name="edit" :size="13" />
+            修改
           </button>
           <button type="button" class="sel-link danger" @click="askDelete(record)">
             <AppIcon name="trash" :size="13" />
