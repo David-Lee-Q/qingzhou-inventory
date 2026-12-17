@@ -75,6 +75,15 @@ db.exec(`
     value TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS tenants (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    plan TEXT NOT NULL DEFAULT 'standard',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS user_settings (
     owner_id INTEGER NOT NULL,
     key TEXT NOT NULL,
@@ -92,6 +101,18 @@ db.exec(`
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     last_used_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS mcp_call_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL,
+    key_id INTEGER,
+    key_name VARCHAR(80) DEFAULT '',
+    auth_mode VARCHAR(32) NOT NULL DEFAULT '',
+    tool VARCHAR(64) NOT NULL DEFAULT '',
+    status VARCHAR(16) NOT NULL DEFAULT 'ok',
+    error TEXT DEFAULT '',
+    created_at TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS products (
@@ -211,6 +232,78 @@ export function getUserSettings(ownerId) {
   if (out.theme == null || !out.theme) out.theme = DEFAULT_BRANDING.theme
   if (out.logo == null) out.logo = ''
   return out
+}
+
+export function getTenant(id) {
+  const tenantId = Number(id) || 0
+  if (!tenantId) return null
+  return db
+    .prepare('SELECT id, name, plan, status, created_at, updated_at FROM tenants WHERE id = ?')
+    .get(tenantId)
+}
+
+export function upsertTenant(id, name, plan = 'standard') {
+  const tenantId = Number(id) || 0
+  if (!tenantId) return null
+  const tenantName = String(name || '').trim().slice(0, 30) || `工作区 ${tenantId}`
+  const safePlan = plan === 'platform' ? 'platform' : 'standard'
+  const now = new Date().toISOString()
+  db.prepare(
+    `INSERT INTO tenants (id, name, plan, status, created_at, updated_at)
+     VALUES (?, ?, ?, 'active', ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       name = CASE WHEN tenants.name = '' THEN excluded.name ELSE tenants.name END,
+       plan = CASE WHEN excluded.plan = 'platform' THEN 'platform' ELSE tenants.plan END,
+       updated_at = excluded.updated_at`
+  ).run(tenantId, tenantName, safePlan, now, now)
+  return getTenant(tenantId)
+}
+
+export function renameTenant(id, name) {
+  const tenantId = Number(id) || 0
+  const tenantName = String(name || '').trim().slice(0, 30)
+  if (!tenantId || !tenantName) return null
+  db.prepare('UPDATE tenants SET name = ?, updated_at = ? WHERE id = ?').run(
+    tenantName,
+    new Date().toISOString(),
+    tenantId
+  )
+  return getTenant(tenantId)
+}
+
+export function ensureTenants() {
+  const platformUsername = String(process.env.PLATFORM_TENANT_USERNAME || 'openlabadmin').trim()
+  const owners = db
+    .prepare('SELECT DISTINCT owner_id FROM users WHERE owner_id IS NOT NULL AND owner_id > 0')
+    .all()
+  for (const row of owners) {
+    const ownerId = Number(row.owner_id)
+    if (!ownerId || getTenant(ownerId)) continue
+    const admin = db
+      .prepare("SELECT name, username FROM users WHERE owner_id = ? AND role = 'admin' ORDER BY id LIMIT 1")
+      .get(ownerId)
+    const fallback = db.prepare('SELECT name, username FROM users WHERE owner_id = ? ORDER BY id LIMIT 1').get(ownerId)
+    const profile = admin || fallback || {}
+    const isPlatform = String(profile.username || '') === platformUsername
+    const label = isPlatform
+      ? '平台管理工作区'
+      : String(profile.name || profile.username || '').trim()
+        ? `${String(profile.name || profile.username).trim()}的工作区`
+        : `工作区 ${ownerId}`
+    upsertTenant(ownerId, label, isPlatform ? 'platform' : 'standard')
+  }
+  const platformOwner = db
+    .prepare('SELECT owner_id FROM users WHERE username = ? AND owner_id IS NOT NULL')
+    .get(platformUsername)
+  if (platformOwner?.owner_id) {
+    const current = getTenant(platformOwner.owner_id)
+    if (current && current.plan !== 'platform') {
+      db.prepare("UPDATE tenants SET plan = 'platform', updated_at = ? WHERE id = ?").run(
+        new Date().toISOString(),
+        platformOwner.owner_id
+      )
+    }
+  }
 }
 
 function ensureSecret() {
@@ -406,6 +499,36 @@ function seedSettings(openlab) {
   }
 }
 
+function migrateMcpKeyCipher() {
+  if (!columnExists('mcp_keys', 'key_cipher')) {
+    db.exec('ALTER TABLE mcp_keys ADD COLUMN key_cipher TEXT')
+  }
+}
+
+const SECRET_CIPHER_KEY = crypto
+  .createHash('sha256')
+  .update(`qingzhou-mcp-reveal:${process.env.MCP_TOKEN_SECRET || process.env.MCP_API_KEY || 'qingzhou-inventory'}`)
+  .digest()
+
+export function encryptSecret(plain) {
+  const iv = crypto.randomBytes(12)
+  const cipher = crypto.createCipheriv('aes-256-gcm', SECRET_CIPHER_KEY, iv)
+  const enc = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()])
+  return [iv.toString('base64'), cipher.getAuthTag().toString('base64'), enc.toString('base64')].join('.')
+}
+
+export function decryptSecret(blob) {
+  const parts = String(blob || '').split('.')
+  if (parts.length !== 3) return ''
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', SECRET_CIPHER_KEY, Buffer.from(parts[0], 'base64'))
+    decipher.setAuthTag(Buffer.from(parts[1], 'base64'))
+    return Buffer.concat([decipher.update(Buffer.from(parts[2], 'base64')), decipher.final()]).toString('utf8')
+  } catch {
+    return ''
+  }
+}
+
 function initialize() {
   migrateScopeSchema()
   db.exec(`
@@ -413,9 +536,11 @@ function initialize() {
     CREATE INDEX IF NOT EXISTS idx_records_owner ON records(owner_id, created_at);
   `)
   migrateProductColumns()
+  migrateMcpKeyCipher()
   const { openlab, demo } = ensureAccounts()
   assignLegacyDemoData(demo.id)
   seedSettings(openlab)
+  ensureTenants()
 }
 
 initialize()

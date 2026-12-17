@@ -25,6 +25,7 @@ function parseEnv(file) {
 }
 
 export function readMysqlConfig() {
+  if (String(process.env.QINGZHOU_DB || '').toLowerCase() === 'sqlite') return null
   const file = path.join(ROOT, '.cosmocode', 'database.env')
   const fileEnv = parseEnv(file)
   const get = (key) => String(process.env[key] || fileEnv[key] || '').trim()

@@ -109,7 +109,7 @@ async function execute(sql, params = []) {
 }
 
 async function exportSnapshot(file) {
-  const tables = ['users', 'settings', 'user_settings', 'products', 'records']
+  const tables = ['tenants', 'users', 'settings', 'user_settings', 'products', 'records']
   const data = { engine: 'mysql', exportedAt: new Date().toISOString(), tables: {} }
   for (const table of tables) {
     const [rows] = await pool.query(`SELECT * FROM \`${table}\``)

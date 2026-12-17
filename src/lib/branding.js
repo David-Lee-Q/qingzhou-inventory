@@ -120,6 +120,10 @@ export function applyBranding(settings = {}) {
 
   const logo = String(currentSettings.logo || '').trim() || DEFAULT_LOGO
   let favicon = document.getElementById('brand-favicon-link')
+  const iconLinks = Array.from(document.querySelectorAll('link[rel~="icon"]'))
+  for (const link of iconLinks) {
+    if (link !== favicon) link.remove()
+  }
   if (!favicon) {
     favicon = document.createElement('link')
     favicon.id = 'brand-favicon-link'
@@ -136,6 +140,10 @@ export function applyBranding(settings = {}) {
         : 'image/jpeg'
 
   let apple = document.getElementById('brand-apple-icon-link')
+  const appleLinks = Array.from(document.querySelectorAll('link[rel^="apple-touch-icon"]'))
+  for (const link of appleLinks) {
+    if (link !== apple) link.remove()
+  }
   if (!apple) {
     apple = document.createElement('link')
     apple.id = 'brand-apple-icon-link'
@@ -144,4 +152,12 @@ export function applyBranding(settings = {}) {
     document.head.appendChild(apple)
   }
   apple.href = String(currentSettings.logo || '').trim() || DEFAULT_APPLE_ICON
+
+  const appName = String(currentSettings.system_name || '').trim()
+  if (appName) {
+    for (const name of ['apple-mobile-web-app-title', 'application-name']) {
+      const tag = document.querySelector(`meta[name="${name}"]`)
+      if (tag) tag.setAttribute('content', appName)
+    }
+  }
 }

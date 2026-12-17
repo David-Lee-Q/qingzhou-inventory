@@ -4,12 +4,12 @@ import { db, verifyPassword } from './db.js'
 
 const PROTOCOL_VERSION = '2025-03-26'
 const SERVER_NAME = 'qingzhou-inventory'
-const SERVER_VERSION = '1.6.3'
+const SERVER_VERSION = '1.7.0'
 const DEFAULT_LIMIT = 20
 const MAX_LIMIT = 100
 const authContext = new AsyncLocalStorage()
 
-const TOOLS = [
+export const TOOLS = [
   {
     name: 'list_products',
     description: '查询当前工作区的商品列表，支持关键词、分类和低库存筛选。',
@@ -331,14 +331,16 @@ function workspaceHasData(ownerId) {
 function lookupStoredKey(raw) {
   if (!raw || !raw.startsWith('qzm_')) return null
   const hash = crypto.createHash('sha256').update(raw).digest('hex')
-  const row = db.prepare('SELECT id, owner_id, user_id FROM mcp_keys WHERE key_hash = ? AND active = 1').get(hash)
+  const row = db
+    .prepare('SELECT id, owner_id, user_id, name FROM mcp_keys WHERE key_hash = ? AND active = 1')
+    .get(hash)
   if (!row) return null
   try {
     db.prepare('UPDATE mcp_keys SET last_used_at = ? WHERE id = ?').run(new Date().toISOString(), row.id)
   } catch {
     /* ignore */
   }
-  return { ownerId: Number(row.owner_id), userId: Number(row.user_id) }
+  return { ownerId: Number(row.owner_id), userId: Number(row.user_id), keyId: Number(row.id), keyName: String(row.name || '') }
 }
 
 function readBasic(req) {
@@ -370,7 +372,7 @@ function resolveAuth(req) {
     const stored = lookupStoredKey(queryApiKey)
     if (stored) {
       if (!workspaceHasData(stored.ownerId)) return { error: 'empty', ownerId: stored.ownerId }
-      return { ownerId: stored.ownerId, username: '', mode: 'stored-api-key' }
+      return { ownerId: stored.ownerId, username: '', mode: 'stored-api-key', keyId: stored.keyId, keyName: stored.keyName }
     }
   }
   const queryToken = String(req.query.token || req.query.mcp_token || '').trim()
@@ -439,6 +441,27 @@ function toolError(id, message) {
   })
 }
 
+function logMcpCall(auth, tool, status, errorMessage) {
+  try {
+    db
+      .prepare(
+        'INSERT INTO mcp_call_logs (owner_id, key_id, key_name, auth_mode, tool, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        Number(auth.ownerId || 0),
+        auth.keyId ? Number(auth.keyId) : null,
+        String(auth.keyName || auth.username || ''),
+        String(auth.mode || ''),
+        String(tool || '').slice(0, 64),
+        status === 'ok' ? 'ok' : 'error',
+        String(errorMessage || '').slice(0, 300),
+        new Date().toISOString()
+      )
+  } catch {
+    /* 调用记录失败不影响主流程 */
+  }
+}
+
 function handleMessage(message) {
   const id = message?.id ?? null
   const method = String(message?.method || '')
@@ -493,12 +516,23 @@ export function registerMcp(app) {
     try {
       authContext.run(auth, () => {
         if (Array.isArray(body)) {
-          const responses = body.map(handleMessage).filter(Boolean)
+          const responses = body.map((message) => {
+            const response = handleMessage(message)
+            if (String(message?.method || '') === 'tools/call') {
+              const okFlag = !response?.error && !response?.result?.isError
+              logMcpCall(auth, String(message?.params?.name || ''), okFlag ? 'ok' : 'error', okFlag ? '' : response?.error?.message || response?.result?.content?.[0]?.text || '')
+            }
+            return response
+          }).filter(Boolean)
           if (!responses.length) return res.status(202).end()
           return res.json(responses)
         }
         const response = handleMessage(body)
         if (!response) return res.status(202).end()
+        if (String(body?.method || '') === 'tools/call') {
+          const okFlag = !response.error && !response.result?.isError
+          logMcpCall(auth, String(body?.params?.name || ''), okFlag ? 'ok' : 'error', okFlag ? '' : response.error?.message || response.result?.content?.[0]?.text || '')
+        }
         res.json(response)
       })
     } catch (err) {

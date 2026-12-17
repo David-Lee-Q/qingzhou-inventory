@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>轻舟进销存 · 产品介绍</title>
+<style>
+  :root {
+    --primary: #004baa;
+    --primary-700: #003a86;
+    --primary-soft: #e8f1fd;
+    --mint: #0e9f6e;
+    --mint-soft: #e6f7f1;
+    --ink: #16233b;
+    --ink-2: #3d4c66;
+    --muted: #6b7a94;
+    --line: #dfe7f2;
+    --surface: #ffffff;
+    --surface-2: #f4f8fd;
+    --radius: 16px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    color: var(--ink);
+    background: var(--surface-2);
+    line-height: 1.7;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+  .hero {
+    background: linear-gradient(135deg, #062a5e 0%, #004baa 55%, #0a6fd8 100%);
+    color: #fff;
+    padding: 72px 0 88px;
+    position: relative;
+    overflow: hidden;
+  }
+  .hero::after {
+    content: "";
+    position: absolute;
+    right: -140px;
+    top: -140px;
+    width: 420px;
+    height: 420px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.07);
+  }
+  .hero::before {
+    content: "";
+    position: absolute;
+    left: -100px;
+    bottom: -160px;
+    width: 340px;
+    height: 340px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .hero .wrap { position: relative; z-index: 1; }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 28px;
+  }
+  .brand-logo {
+    width: 46px;
+    height: 46px;
+    border-radius: 13px;
+    background: linear-gradient(135deg, #12b76a, #0e9f6e);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+  }
+  .brand-name { font-size: 22px; font-weight: 700; letter-spacing: 1px; }
+  .brand-sub { font-size: 12px; opacity: 0.75; }
+  .hero h1 { font-size: 40px; font-weight: 800; letter-spacing: 2px; margin-bottom: 14px; }
+  .hero .slogan { font-size: 17px; opacity: 0.9; margin-bottom: 30px; }
+  .hero-tags { display: flex; flex-wrap: wrap; gap: 10px; }
+  .hero-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    font-size: 13px;
+  }
+
+  main { padding: 0 0 72px; }
+  section.block { margin-top: 64px; }
+  .block-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 10px;
+    padding-left: 18px;
+    border-left: 6px solid var(--primary);
+  }
+  .block-index {
+    width: 46px;
+    height: 46px;
+    border-radius: 13px;
+    background: var(--primary);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 19px;
+    font-weight: 700;
+    flex: none;
+    box-shadow: 0 6px 16px rgba(0, 75, 170, 0.28);
+  }
+  .block-head h2 { font-size: 32px; font-weight: 800; letter-spacing: 2px; color: var(--ink); }
+  .block-desc { color: var(--muted); font-size: 14px; margin-bottom: 26px; max-width: 760px; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: 0 2px 10px rgba(22, 35, 59, 0.05);
+  }
+
+  .intro-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 20px; align-items: stretch; }
+  .intro-text { padding: 26px; display: flex; flex-direction: column; gap: 16px; }
+  .intro-text p { font-size: 14px; color: var(--ink-2); }
+  .intro-facts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: auto; }
+  .fact {
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+  }
+  .fact strong { display: block; font-size: 18px; color: var(--primary); }
+  .fact span { font-size: 11.5px; color: var(--muted); }
+
+  .shot { overflow: hidden; display: flex; flex-direction: column; }
+  .shot img { width: 100%; height: auto; display: block; border-bottom: 1px solid var(--line); }
+  .shot figcaption {
+    padding: 10px 16px;
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--surface);
+  }
+
+  .points { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .point { padding: 20px; display: flex; gap: 14px; align-items: flex-start; }
+  .point-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: var(--primary-soft);
+    color: var(--primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .point-icon.green { background: var(--mint-soft); color: var(--mint); }
+  .point h3 { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
+  .point p { font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 20px; align-items: start; }
+  .split.reverse { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+
+  .feature-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .feature .shot { height: 100%; }
+  .feature-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .feature-head h3 { font-size: 16px; font-weight: 700; }
+  .feature-head .point-icon { width: 34px; height: 34px; border-radius: 10px; }
+  .feature p { font-size: 12.5px; color: var(--muted); margin-bottom: 12px; }
+
+  .audience-list { display: grid; gap: 14px; }
+
+  svg { display: block; }
+
+  @media (max-width: 860px) {
+    .hero h1 { font-size: 30px; }
+    .intro-grid, .split, .split.reverse, .points, .feature-grid { grid-template-columns: minmax(0, 1fr); }
+    section.block { margin-top: 44px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="brand">
+      <span class="brand-logo">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+      </span>
+      <span>
+        <span class="brand-name">轻舟进销存</span><br />
+        <span class="brand-sub">让每一件货都心中有数</span>
+      </span>
+    </div>
+    <h1>轻舟进销存</h1>
+    <p class="slogan">面向中小门店与仓库的轻量级进销存系统，扫码、拍照、语音都能快速开单</p>
+    <div class="hero-tags">
+      <span class="hero-tag">商品台账</span>
+      <span class="hero-tag">出入库开单</span>
+      <span class="hero-tag">实时库存</span>
+      <span class="hero-tag">经营统计</span>
+      <span class="hero-tag">MCP 数据服务</span>
+      <span class="hero-tag">多端实时同步</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- 01 产品简介 -->
+  <section class="block" id="intro">
+    <div class="block-head">
+      <span class="block-index">01</span>
+      <h2>产品简介</h2>
+    </div>
+    <p class="block-desc">轻舟进销存覆盖商品建档、入库出库、库存盘点、经营分析的完整日常链路，电脑、平板、手机三端数据实时一致。</p>
+    <div class="intro-grid">
+      <div class="card intro-text">
+        <p>系统以工作区为单位组织数据：每个门店或企业拥有独立的商品、台账、成员、品牌与密钥，互不可见。开单支持手工录入、扫码枪、拍照 AI 识别与语音语义解析四种方式，出入库单据强制附带照片，账实可追溯。</p>
+        <p>内置标准 MCP（Model Context Protocol）服务，外部 AI 平台可通过 API Key 直接查询商品、库存与经营数据，让库存数据接入智能助手。</p>
+        <div class="intro-facts">
+          <div class="fact"><strong>4 种</strong><span>开单录入方式</span></div>
+          <div class="fact"><strong>6 个</strong><span>MCP 只读工具</span></div>
+          <div class="fact"><strong>7 套</strong><span>品牌主题配色</span></div>
+          <div class="fact"><strong>3 端</strong><span>数据实时同步</span></div>
+        </div>
+      </div>
+      <figure class="card shot">
+        <img src="images/intro/dashboard.png" alt="经营总览页面截图" />
+        <figcaption>经营总览：库存总值、出入库趋势、库存结构与今日速览一屏掌握</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 02 适用场景 -->
+  <section class="block" id="scenarios">
+    <div class="block-head">
+      <span class="block-index">02</span>
+      <h2>适用场景</h2>
+    </div>
+    <p class="block-desc">凡是需要「管货、记账、看数」的日常经营环节，都可以交给轻舟进销存。</p>
+    <div class="points">
+      <div class="card point">
+        <span class="point-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+        </span>
+        <div>
+          <h3>门店日常出入库</h3>
+          <p>进货扫码入库、出货扫码出库，单据自动附带照片与经手人，库存即时更新，杜绝手工记账错漏。</p>
+        </div>
+      </div>
+      <div class="card point">
+        <span class="point-icon green">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+        </span>
+        <div>
+          <h3>仓库盘点与台账追溯</h3>
+          <p>入库、出库、盘点三类单据全部留痕，可按类型与日期范围检索，每笔变动都能回看原始照片。</p>
+        </div>
+      </div>
+      <div class="card point">
+        <span class="point-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </span>
+        <div>
+          <h3>低库存预警与补货</h3>
+          <p>为每个商品设置安全库存，低于阈值自动标红提醒，首页汇总预警数量，补货不再凭感觉。</p>
+        </div>
+      </div>
+      <div class="card point">
+        <span class="point-icon green">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        </span>
+        <div>
+          <h3>经营分析与决策</h3>
+          <p>出入库趋势、毛利、库存结构与热销排行自动生成，支持 7 / 14 / 30 天视角切换，进货节奏有数可依。</p>
+        </div>
+      </div>
+    </div>
+    <div class="split" style="margin-top: 20px;">
+      <figure class="card shot">
+        <img src="images/scenarios/orders.png" alt="开单中心页面截图" />
+        <figcaption>开单中心：扫码、拍照、语音多方式录入出入库单据</figcaption>
+      </figure>
+      <figure class="card shot">
+        <img src="images/scenarios/stats.png" alt="经营统计页面截图" />
+        <figcaption>经营统计：趋势、毛利与热销排行按日呈现</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 03 适用人群 -->
+  <section class="block" id="audience">
+    <div class="block-head">
+      <span class="block-index">03</span>
+      <h2>适用人群</h2>
+    </div>
+    <p class="block-desc">从一人小店到多店连锁，从仓管员到数据集成方，都能找到对应的使用方式。</p>
+    <div class="split reverse">
+      <div class="audience-list">
+        <div class="card point">
+          <span class="point-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          </span>
+          <div>
+            <h3>个体店主</h3>
+            <p>一个人看店也能管住货：手机随时开单查库存，回家用电脑接着干，三端数据实时一致。</p>
+          </div>
+        </div>
+        <div class="card point">
+          <span class="point-icon green">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </span>
+          <div>
+            <h3>仓库与店员团队</h3>
+            <p>管理员添加成员账号，操作员只管开单，权限分工明确，谁办的单据台账里查得到。</p>
+          </div>
+        </div>
+        <div class="card point">
+          <span class="point-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          </span>
+          <div>
+            <h3>多店与连锁经营者</h3>
+            <p>每家门店注册独立工作区，商品、台账、品牌、密钥完全隔离，总部视角可统一管理平台。</p>
+          </div>
+        </div>
+        <div class="card point">
+          <span class="point-icon green">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          </span>
+          <div>
+            <h3>集成方与 AI 开发者</h3>
+            <p>通过 MCP 协议与 API Key 接入库存数据，为自己的智能体、报表或自动化工具提供只读查询能力。</p>
+          </div>
+        </div>
+      </div>
+      <figure class="card shot">
+        <img src="images/audience/settings.png" alt="系统设置与成员管理页面截图" />
+        <figcaption>系统设置：工作区管理、成员账号与品牌配置</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 04 产品优势 -->
+  <section class="block" id="advantages">
+    <div class="block-head">
+      <span class="block-index">04</span>
+      <h2>产品优势</h2>
+    </div>
+    <p class="block-desc">轻量不等于简陋，数据安全、录入效率与开放能力一样不少。</p>
+    <div class="points">
+      <div class="card point">
+        <span class="point-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </span>
+        <div>
+          <h3>工作区级数据隔离</h3>
+          <p>商品、台账、成员、品牌与 MCP 密钥按工作区隔离，独立工作区只能导出自己的数据，全库操作仅平台保留。</p>
+        </div>
+      </div>
+      <div class="card point">
+        <span class="point-icon green">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        </span>
+        <div>
+          <h3>录入方式覆盖全场景</h3>
+          <p>手工、扫码枪、拍照 AI 识别、语音语义解析四种开单方式，出入库单据强制带照片，忙时快、闲时准。</p>
+        </div>
+      </div>
+      <div class="card point">
+        <span class="point-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 2v10l7-7"/><circle cx="12" cy="12" r="3"/></svg>
+        </span>
+        <div>
+          <h3>标准 MCP 开放能力</h3>
+          <p>内置 Streamable HTTP 的 MCP 服务，6 个只读工具覆盖商品、库存、台账与经营数据，配套密钥管理与调用记录。</p>
+        </div>
+      </div>
+      <div class="card point">
+        <span class="point-icon green">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+        </span>
+        <div>
+          <h3>数据持久与可导出</h3>
+          <p>MySQL 持久化存储加自动快照，工作区数据一键导出 JSON 留存，换环境也能带走自己的账。</p>
+        </div>
+      </div>
+      <div class="card point">
+        <span class="point-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+        </span>
+        <div>
+          <h3>品牌与主题自定义</h3>
+          <p>7 套主题配色随工作区切换，系统名称、副标题、Logo 均可自定义，桌面图标同步品牌标识。</p>
+        </div>
+      </div>
+      <div class="card point">
+        <span class="point-icon green">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+        </span>
+        <div>
+          <h3>上手成本低</h3>
+          <p>首次进入有分步引导指引核心操作，浏览器打开即用，无需安装客户端，电脑平板手机同一个地址。</p>
+        </div>
+      </div>
+    </div>
+    <div class="split" style="margin-top: 20px;">
+      <figure class="card shot">
+        <img src="images/advantages/mcp.png" alt="MCP 服务页面截图" />
+        <figcaption>MCP 服务：连接地址、接入配置示例、密钥与调用记录集中管理</figcaption>
+      </figure>
+      <figure class="card shot">
+        <img src="images/intro/login.png" alt="登录页面截图" />
+        <figcaption>登录页：注册即可创建自己的独立工作区</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 05 核心功能 -->
+  <section class="block" id="features">
+    <div class="block-head">
+      <span class="block-index">05</span>
+      <h2>核心功能</h2>
+    </div>
+    <p class="block-desc">六个功能板块串起「建档 → 开单 → 库存 → 账目 → 分析 → 开放」的完整闭环。</p>
+    <div class="feature-grid">
+      <div class="card feature" style="padding: 20px;">
+        <div class="feature-head">
+          <span class="point-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+          </span>
+          <h3>商品管理</h3>
+        </div>
+        <p>商品档案支持编码、分类、规格型号、参数、SN 序列号与最多 6 张图片，支持文本批量导入与 AI 识图建品。</p>
+        <figure class="card shot">
+          <img src="images/features/products.png" alt="商品管理页面截图" />
+          <figcaption>商品管理：档案、图片与批量导入</figcaption>
+        </figure>
+      </div>
+      <div class="card feature" style="padding: 20px;">
+        <div class="feature-head">
+          <span class="point-icon green">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+          </span>
+          <h3>开单中心</h3>
+        </div>
+        <p>入库、出库、盘点三类单据统一开单，扫码定位商品、拍照留存凭证、语音一句话完成多品录入。</p>
+        <figure class="card shot">
+          <img src="images/features/orders.png" alt="开单中心页面截图" />
+          <figcaption>开单中心：多方式录入与照片凭证</figcaption>
+        </figure>
+      </div>
+      <div class="card feature" style="padding: 20px;">
+        <div class="feature-head">
+          <span class="point-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+          </span>
+          <h3>实时库存</h3>
+        </div>
+        <p>库存数量、成本与零售货值实时更新，低库存一键筛选，分类维度可查看库存占比与成本分布。</p>
+        <figure class="card shot">
+          <img src="images/features/inventory.png" alt="实时库存页面截图" />
+          <figcaption>实时库存：数量、成本与低库存预警</figcaption>
+        </figure>
+      </div>
+      <div class="card feature" style="padding: 20px;">
+        <div class="feature-head">
+          <span class="point-icon green">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          </span>
+          <h3>库存台账</h3>
+        </div>
+        <p>每一笔出入库与盘点自动生成单据编号并留痕，支持类型、日期、关键词组合检索与 CSV 导出。</p>
+        <figure class="card shot">
+          <img src="images/features/ledger.png" alt="库存台账页面截图" />
+          <figcaption>库存台账：单据留痕与组合检索</figcaption>
+        </figure>
+      </div>
+      <div class="card feature" style="padding: 20px;">
+        <div class="feature-head">
+          <span class="point-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          </span>
+          <h3>经营统计</h3>
+        </div>
+        <p>出入库金额与数量趋势、毛利、库存结构与近 30 天热销排行，帮助判断进货与补货节奏。</p>
+        <figure class="card shot">
+          <img src="images/features/stats.png" alt="经营统计页面截图" />
+          <figcaption>经营统计：趋势、毛利与热销排行</figcaption>
+        </figure>
+      </div>
+      <div class="card feature" style="padding: 20px;">
+        <div class="feature-head">
+          <span class="point-icon green">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          </span>
+          <h3>MCP 数据服务</h3>
+        </div>
+        <p>标准 MCP 服务对外提供 6 个只读工具，密钥可命名、停用与二次查看，调用记录全程可查。</p>
+        <figure class="card shot">
+          <img src="images/features/mcp.png" alt="MCP 服务页面截图" />
+          <figcaption>MCP 服务：密钥、技能列表与调用记录</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+</body>
+</html>

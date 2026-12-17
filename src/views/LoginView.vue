@@ -11,7 +11,7 @@ const router = useRouter()
 const route = useRoute()
 
 const form = reactive({ username: '', password: '' })
-const registerForm = reactive({ username: '', name: '', password: '', confirm: '' })
+const registerForm = reactive({ username: '', name: '', workspace_name: '', password: '', confirm: '' })
 const mode = ref('login')
 const loading = ref(false)
 const error = ref('')
@@ -60,6 +60,10 @@ async function submitRegister() {
     error.value = '请输入正确的 11 位手机号'
     return
   }
+  if (registerForm.workspace_name.trim().length < 2) {
+    error.value = '请填写门店或企业名称，至少 2 个字符'
+    return
+  }
   if (registerForm.password.length < 6) {
     error.value = '密码至少 6 位'
     return
@@ -74,6 +78,7 @@ async function submitRegister() {
     const user = await api.post('/auth/register', {
       username: registerForm.username.trim(),
       name: registerForm.name.trim(),
+      workspace_name: registerForm.workspace_name.trim(),
       password: registerForm.password
     })
     store.user = user
@@ -222,6 +227,13 @@ async function submit() {
             <span class="input-with-icon">
               <AppIcon name="user" :size="17" />
               <input v-model="registerForm.name" type="text" autocomplete="name" placeholder="选填，默认使用账号" maxlength="20" />
+            </span>
+          </label>
+          <label class="field">
+            <span class="field-label">门店 / 企业名称</span>
+            <span class="input-with-icon">
+              <AppIcon name="layers" :size="17" />
+              <input v-model="registerForm.workspace_name" type="text" autocomplete="organization" placeholder="如：城东便利店" maxlength="30" />
             </span>
           </label>
           <label class="field">

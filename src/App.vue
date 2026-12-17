@@ -2,16 +2,19 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from './lib/api'
-import { store, resetStore, toast } from './store'
+import { store, resetStore, toast, tourStorageKey } from './store'
 import AppIcon from './components/AppIcon.vue'
 import BrandMark from './components/BrandMark.vue'
 import ToastStack from './components/ToastStack.vue'
 import QuickStockModal from './components/QuickStockModal.vue'
+import SpotlightTour from './components/SpotlightTour.vue'
+import AiGiftModal from './components/AiGiftModal.vue'
 
 const route = useRoute()
 const router = useRouter()
 
 const quickOpen = ref(false)
+const aiOpen = ref(false)
 const userMenuOpen = ref(false)
 const quickType = ref('in')
 const quickProduct = ref(null)
@@ -25,22 +28,22 @@ const navGroups = [
   {
     label: '工作台',
     items: [
-      { path: '/', label: '经营总览', icon: 'dashboard' },
-      { path: '/orders', label: '开单中心', icon: 'cart' }
+      { path: '/', label: '经营总览', icon: 'dashboard', tour: 'nav-dashboard' },
+      { path: '/orders', label: '开单中心', icon: 'cart', tour: 'nav-orders' }
     ]
   },
   {
     label: '经营管理',
     items: [
-      { path: '/products', label: '商品管理', icon: 'box', badge: 'low' },
-      { path: '/inventory', label: '实时库存', icon: 'layers' },
-      { path: '/ledger', label: '库存台账', icon: 'receipt' },
-      { path: '/stats', label: '经营统计', icon: 'chart' }
+      { path: '/products', label: '商品管理', icon: 'box', badge: 'low', tour: 'nav-products' },
+      { path: '/inventory', label: '实时库存', icon: 'layers', tour: 'nav-inventory' },
+      { path: '/ledger', label: '库存台账', icon: 'receipt', tour: 'nav-ledger' },
+      { path: '/stats', label: '经营统计', icon: 'chart', tour: 'nav-stats' }
     ]
   },
   {
     label: '系统',
-    items: [{ path: '/settings', label: '系统设置', icon: 'settings' }]
+    items: [{ path: '/settings', label: '系统设置', icon: 'settings', tour: 'nav-settings' }]
   }
 ]
 
@@ -59,12 +62,53 @@ const userInitial = computed(() => (store.user?.name || '管').slice(0, 1))
 const roleLabel = computed(() => (store.user?.role === 'admin' ? '管理员' : '操作员'))
 
 const mobileNav = [
-  { path: '/', label: '总览', icon: 'dashboard' },
-  { path: '/products', label: '商品', icon: 'box' },
-  { path: '/orders', label: '开单', icon: 'cart', center: true },
-  { path: '/inventory', label: '库存', icon: 'layers' },
-  { path: '/ledger', label: '台账', icon: 'receipt' }
+  { path: '/', label: '总览', icon: 'dashboard', tour: 'nav-dashboard' },
+  { path: '/products', label: '商品', icon: 'box', tour: 'nav-products' },
+  { path: '/orders', label: '开单', icon: 'cart', center: true, tour: 'nav-orders' },
+  { path: '/inventory', label: '库存', icon: 'layers', tour: 'nav-inventory' },
+  { path: '/ledger', label: '台账', icon: 'receipt', tour: 'nav-ledger' }
 ]
+
+const viewportWidth = ref(typeof window === 'undefined' ? 1200 : window.innerWidth)
+
+const quickTourStep = {
+  target: '[data-tour="quick-in"]',
+  title: '快捷入库',
+  description: '入库、出库都可以从这里开始，语音、扫码和拍照都能快速开单。'
+}
+
+const commonTourSteps = [
+  {
+    target: '[data-tour="nav-orders"]',
+    title: '开单中心',
+    description: '集中处理入库、出库与盘点，提交后自动更新库存并生成台账。'
+  },
+  {
+    target: '[data-tour="nav-products"]',
+    title: '商品管理',
+    description: '在这里维护商品档案、照片、条码和安全库存。'
+  },
+  {
+    target: '[data-tour="nav-inventory"]',
+    title: '实时库存',
+    description: '查看库存数量、货值和低库存预警，支持扫码盘点。'
+  },
+  {
+    target: '[data-tour="nav-settings"]',
+    title: '系统设置',
+    description: '品牌、成员、工作区数据导出与 MCP 密钥都在这里。'
+  }
+]
+
+const tourSteps = computed(() =>
+  viewportWidth.value < 640 ? commonTourSteps : [quickTourStep, ...commonTourSteps]
+)
+
+const tourKey = computed(() => tourStorageKey())
+
+function onViewportResize() {
+  viewportWidth.value = window.innerWidth
+}
 
 watch(
   () => store.settings.system_name,
@@ -111,11 +155,13 @@ function closeUserMenu(event) {
 
 onMounted(() => {
   window.addEventListener('keydown', onLightboxKey)
+  window.addEventListener('resize', onViewportResize)
   document.addEventListener('click', closeUserMenu)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onLightboxKey)
+  window.removeEventListener('resize', onViewportResize)
   document.removeEventListener('click', closeUserMenu)
 })
 
@@ -159,6 +205,7 @@ watch(
             :key="item.path"
             :to="item.path"
             class="nav-item"
+            :data-tour="item.tour"
             :class="{ active: active(item.path) }"
           >
             <span class="nav-icon"><AppIcon :name="item.icon" :size="19" /></span>
@@ -209,10 +256,13 @@ watch(
           <RouterLink to="/settings" class="icon-btn topbar-settings-link" title="系统设置">
             <AppIcon name="settings" :size="18" />
           </RouterLink>
-          <button class="quick-btn quick-in" type="button" @click="openQuick('in')">
+          <button class="quick-btn ai-pick-btn" type="button" @click="aiOpen = true">
+            <AppIcon name="spark" :size="17" /><span>AI选品</span>
+          </button>
+          <button class="quick-btn quick-in" type="button" data-tour="quick-in" @click="openQuick('in')">
             <AppIcon name="arrow-in" :size="17" /><span>快捷入库</span>
           </button>
-          <button class="quick-btn quick-out" type="button" @click="openQuick('out')">
+          <button class="quick-btn quick-out" type="button" data-tour="quick-out" @click="openQuick('out')">
             <AppIcon name="arrow-out" :size="17" /><span>快捷出库</span>
           </button>
           <div class="topbar-user">
@@ -261,6 +311,7 @@ watch(
         :key="item.path"
         :to="item.path"
         class="mobile-nav-item"
+        :data-tour="item.tour"
         :class="{ active: active(item.path), center: item.center }"
       >
         <span v-if="item.center" class="mobile-fab"><AppIcon :name="item.icon" :size="22" /></span>
@@ -272,6 +323,14 @@ watch(
     </nav>
 
     <QuickStockModal v-model="quickOpen" :type="quickType" :product="quickProduct" />
+    <AiGiftModal v-model="aiOpen" />
+
+    <SpotlightTour
+      v-if="store.user"
+      :storage-key="tourKey"
+      :steps="tourSteps"
+      :restart-token="store.tourToken"
+    />
 
     <ToastStack />
 

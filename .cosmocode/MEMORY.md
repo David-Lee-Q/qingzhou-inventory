@@ -128,3 +128,12 @@
   - SQLite 数据迁移命令：`node server/migrate-sqlite-to-mysql.js`；迁移会清空同名表并按原 ID 导入用户、设置、商品与台账
   - MySQL 模式下启动时跳过 SQLite 云端恢复；本地备份为 JSON 快照
   - 修改数据层后用 demo 账号验证读、写、事务回滚与工作区隔离，再重启生产
+
+### 多租户工作区与隔离测试
+- Date: 2026-12-14
+- Context: Agent 新增首用引导与多租户配置时发现
+- Category: 运维部署 / 环境配置 / 排错调试
+- Instructions:
+  - `tenants` 表以 `owner_id` 作为工作区 ID，启动时自动为现有账号补建；`PLATFORM_TENANT_USERNAME`（默认 `openlabadmin`）对应工作区计划为 `platform`
+  - 全库备份与 S3 云端同步仅平台工作区管理员可用；独立工作区管理员只能导出本工作区 JSON 数据
+  - 隔离测试或本地开发设置 `QINGZHOU_DB=sqlite` 可强制回退本地 SQLite，避免写入生产 MySQL

@@ -5,9 +5,10 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { parseProductText, runOcr } from './ocr.js'
 import { mergeCategories, normalizeCategory } from './categories.js'
-import { registerMcp } from './mcp.js'
+import { registerMcp, TOOLS } from './mcp.js'
 import { extractProductFromImages, mergeProductFields, visionConfigured, visionInfo } from './vision.js'
 import { parseVoiceWithAi, voiceAiConfigured, voiceAiInfo } from './voice-ai.js'
+import { planGift, giftAiInfo } from './gift-ai.js'
 import { feishuConfigured, notifyFeishu, notifyFeishuProductCreated } from './feishu.js'
 import {
   startStorageTasks,
@@ -28,8 +29,13 @@ import {
   getUserSetting,
   setUserSetting,
   getUserSettings,
+  getTenant,
+  upsertTenant,
+  renameTenant,
   DEFAULT_BRANDING,
-  makeDocumentNo
+  makeDocumentNo,
+  encryptSecret,
+  decryptSecret
 } from './db.js'
 
 const app = express()
@@ -75,7 +81,11 @@ function secret() {
 
 function signToken(user) {
   const payload = Buffer.from(
-    JSON.stringify({ uid: user.id, exp: Date.now() + 7 * 86400000 })
+    JSON.stringify({
+      uid: user.id,
+      tid: Number(user.owner_id) || Number(user.id),
+      exp: Date.now() + 7 * 86400000
+    })
   ).toString('base64url')
   const sig = crypto.createHmac('sha256', secret()).update(payload).digest('base64url')
   return `${payload}.${sig}`
@@ -97,6 +107,18 @@ function verifyToken(token) {
   }
 }
 
+function sessionUser(user) {
+  const tenant = getTenant(Number(user.owner_id) || Number(user.id))
+  const { password, ...profile } = user
+  return {
+    ...profile,
+    tenant: tenant
+      ? { id: tenant.id, name: tenant.name, plan: tenant.plan, status: tenant.status }
+      : { id: Number(user.owner_id) || Number(user.id), name: '当前工作区', plan: 'standard', status: 'active' },
+    is_platform: tenant?.plan === 'platform'
+  }
+}
+
 function currentUser(req) {
   const token = parseCookies(req).token
   const data = verifyToken(token)
@@ -105,7 +127,7 @@ function currentUser(req) {
     .prepare('SELECT id, username, name, role, active, owner_id FROM users WHERE id = ?')
     .get(data.uid)
   if (!user || !user.active) return null
-  return user
+  return sessionUser(user)
 }
 
 app.use('/api', (req, res, next) => {
@@ -132,6 +154,13 @@ function broadcast(scope = 'all') {
 
 function adminOnly(req, res, next) {
   if (req.user.role !== 'admin') return fail(res, '仅管理员可执行此操作', 403)
+  next()
+}
+
+function platformOnly(req, res, next) {
+  if (req.user.role !== 'admin' || !req.user.is_platform) {
+    return fail(res, '仅平台管理工作区可执行此操作', 403)
+  }
   next()
 }
 
@@ -248,13 +277,15 @@ app.post('/api/auth/login', (req, res) => {
     maxAge: 7 * 86400000,
     path: '/'
   })
-  ok(res, { id: user.id, username: user.username, name: user.name, role: user.role })
+  ok(res, sessionUser(user))
 })
 
 app.post('/api/auth/register', (req, res) => {
   const username = String(req.body?.username || '').trim()
   const password = String(req.body?.password || '')
   const name = String(req.body?.name || '').trim().slice(0, 20) || username
+  const workspaceName = String(req.body?.workspace_name || '').trim().slice(0, 30) || `${name}的工作区`
+  if (workspaceName.length < 2) return fail(res, '工作区名称至少 2 个字符')
   if (!/^1[3-9]\d{9}$/.test(username)) return fail(res, '请输入正确的 11 位手机号')
   if (password.length < 6 || password.length > 64) return fail(res, '密码需为 6-64 位')
   const key = req.ip || 'unknown'
@@ -275,6 +306,7 @@ app.post('/api/auth/register', (req, res) => {
       .run(username, hashPassword(password), name, 'admin', nowISO())
     userId = Number(info.lastInsertRowid)
     db.prepare('UPDATE users SET owner_id = ? WHERE id = ?').run(userId, userId)
+    upsertTenant(userId, workspaceName, 'standard')
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -291,7 +323,7 @@ app.post('/api/auth/register', (req, res) => {
     maxAge: 7 * 86400000,
     path: '/'
   })
-  ok(res, { id: user.id, username: user.username, name: user.name, role: user.role })
+  ok(res, sessionUser(user))
 })
 
 app.post('/api/auth/logout', (req, res) => {
@@ -350,15 +382,99 @@ app.put('/api/settings', adminOnly, (req, res) => {
   ok(res, settingsPayload(ownerId))
 })
 
+/* ------------------------------ 工作区（租户） ------------------------------ */
+
+function tenantCounts(ownerId) {
+  const count = (sql) => Number(db.prepare(sql).get(ownerId)?.c || 0)
+  return {
+    members: count('SELECT COUNT(*) AS c FROM users WHERE owner_id = ?'),
+    active_members: count('SELECT COUNT(*) AS c FROM users WHERE owner_id = ? AND active = 1'),
+    products: count('SELECT COUNT(*) AS c FROM products WHERE owner_id = ? AND active = 1'),
+    records: count('SELECT COUNT(*) AS c FROM records WHERE owner_id = ?')
+  }
+}
+
+function tenantPayload(ownerId) {
+  const tenant = getTenant(ownerId) || {
+    id: ownerId,
+    name: '当前工作区',
+    plan: 'standard',
+    status: 'active',
+    created_at: ''
+  }
+  return {
+    id: tenant.id,
+    name: tenant.name,
+    plan: tenant.plan,
+    status: tenant.status,
+    created_at: tenant.created_at,
+    is_platform: tenant.plan === 'platform',
+    counts: tenantCounts(ownerId),
+    isolation: [
+      '商品与库存',
+      '出入库台账',
+      '品牌与主题',
+      '成员账号',
+      'MCP 密钥'
+    ]
+  }
+}
+
+app.get('/api/tenant', (req, res) => {
+  ok(res, tenantPayload(ownerOf(req)))
+})
+
+app.put('/api/tenant', adminOnly, (req, res) => {
+  const ownerId = ownerOf(req)
+  const name = String(req.body?.name || '').trim()
+  if (name.length < 2 || name.length > 30) return fail(res, '工作区名称需为 2-30 个字符')
+  const tenant = renameTenant(ownerId, name)
+  if (!tenant) return fail(res, '工作区不存在', 404)
+  ok(res, tenantPayload(ownerId))
+})
+
+app.get('/api/tenant/export', adminOnly, (req, res) => {
+  const ownerId = ownerOf(req)
+  const tenant = tenantPayload(ownerId)
+  const settings = getUserSettings(ownerId)
+  const products = db.prepare('SELECT * FROM products WHERE owner_id = ? ORDER BY id').all(ownerId)
+  const records = db.prepare('SELECT * FROM records WHERE owner_id = ? ORDER BY id').all(ownerId)
+  const members = db
+    .prepare('SELECT id, username, name, role, active, created_at FROM users WHERE owner_id = ? ORDER BY id')
+    .all(ownerId)
+  const mcpKeys = db
+    .prepare('SELECT id, key_prefix, name, active, created_at, last_used_at FROM mcp_keys WHERE owner_id = ? ORDER BY id')
+    .all(ownerId)
+  const payload = {
+    format: 'qingzhou-workspace-export',
+    version: 1,
+    exported_at: nowISO(),
+    tenant,
+    settings,
+    products,
+    records,
+    members,
+    mcp_keys: mcpKeys
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8')
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="qingzhou-workspace-${ownerId}-${bjDayKey(0)}.json"`
+  )
+  res.send(JSON.stringify(payload, null, 2))
+})
+
 app.post('/api/mcp/key', adminOnly, (req, res) => {
   const ownerId = ownerOf(req)
   const raw = 'qzm_' + crypto.randomBytes(32).toString('hex')
   const keyHash = crypto.createHash('sha256').update(raw).digest('hex')
+  const keyCipher = encryptSecret(raw)
   const prefix = raw.slice(0, 12)
   const name = String(req.body?.name || 'MCP 集成密钥').trim().slice(0, 80) || 'MCP 集成密钥'
   const createdAt = nowISO()
-  db.prepare('INSERT INTO mcp_keys (owner_id, user_id, key_hash, key_prefix, name, active, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)')
-    .run(ownerId, req.user.id, keyHash, prefix, name, createdAt)
+  db.prepare(
+    'INSERT INTO mcp_keys (owner_id, user_id, key_hash, key_prefix, name, active, created_at, key_cipher) VALUES (?, ?, ?, ?, ?, 1, ?, ?)'
+  ).run(ownerId, req.user.id, keyHash, prefix, name, createdAt, keyCipher)
   const base = String(req.headers.origin || process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '')
   ok(res, {
     key: raw,
@@ -373,6 +489,61 @@ app.get('/api/mcp/key', adminOnly, (req, res) => {
   const ownerId = ownerOf(req)
   const rows = db.prepare('SELECT id, key_prefix, name, active, created_at, last_used_at FROM mcp_keys WHERE owner_id = ? ORDER BY id DESC').all(ownerId)
   ok(res, rows)
+})
+
+app.get('/api/mcp/key/:id/reveal', adminOnly, (req, res) => {
+  const ownerId = ownerOf(req)
+  const id = Number(req.params.id)
+  const row = db.prepare('SELECT id, key_prefix, name, key_cipher FROM mcp_keys WHERE id = ? AND owner_id = ?').get(id, ownerId)
+  if (!row) return fail(res, '密钥不存在', 404)
+  const raw = decryptSecret(row.key_cipher)
+  if (!raw) return fail(res, '该密钥生成于加密存储上线前，完整内容无法再次查看，可生成新密钥替代')
+  const base = String(req.headers.origin || process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '')
+  ok(res, {
+    id: row.id,
+    name: row.name,
+    key: raw,
+    mcpUrl: base ? `${base}/mcp?api_key=${raw}` : `/mcp?api_key=${raw}`
+  })
+})
+
+app.get('/api/mcp/tools', adminOnly, (req, res) => {
+  ok(res, {
+    tools: TOOLS.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      params: Object.entries(tool.inputSchema?.properties || {}).map(([key, schema]) => ({
+        name: key,
+        type: schema.type || 'string',
+        description: schema.description || ''
+      }))
+    }))
+  })
+})
+
+app.get('/api/mcp/calls', adminOnly, (req, res) => {
+  const ownerId = ownerOf(req)
+  const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 50))
+  const rows = db
+    .prepare(
+      `SELECT id, key_id, key_name, auth_mode, tool, status, error, created_at
+       FROM mcp_call_logs WHERE owner_id = ? ORDER BY id DESC LIMIT ?`
+    )
+    .all(ownerId, limit)
+  ok(res, rows)
+})
+
+app.put('/api/mcp/key/:id', adminOnly, (req, res) => {
+  const ownerId = ownerOf(req)
+  const id = Number(req.params.id)
+  if (!Number.isInteger(id) || id <= 0) return fail(res, '密钥 ID 无效', 400)
+  const row = db.prepare('SELECT id, key_prefix, name, active, created_at, last_used_at FROM mcp_keys WHERE id = ? AND owner_id = ?').get(id, ownerId)
+  if (!row) return fail(res, '密钥不存在', 404)
+  const nextActive = req.body?.active === undefined ? Number(row.active) : req.body.active ? 1 : 0
+  const nextName =
+    req.body?.name === undefined ? row.name : String(req.body.name).trim().slice(0, 80) || row.name
+  db.prepare('UPDATE mcp_keys SET active = ?, name = ? WHERE id = ?').run(nextActive, nextName, id)
+  ok(res, { ...row, active: nextActive, name: nextName })
 })
 
 /* ------------------------------ 商品 ------------------------------ */
@@ -722,7 +893,7 @@ app.get('/api/records/export', (req, res) => {
   res.send(csv)
 })
 
-app.get('/api/backup', adminOnly, (req, res) => {
+app.get('/api/backup', platformOnly, (req, res) => {
   try {
     const name = `inventory-${bjDayKey(0)}-${Date.now()}.db`
     const target = path.join(BACKUP_DIR, name)
@@ -737,7 +908,7 @@ app.get('/api/storage/status', adminOnly, (req, res) => {
   ok(res, storageStatus())
 })
 
-app.post('/api/storage/backup', adminOnly, (req, res) => {
+app.post('/api/storage/backup', platformOnly, (req, res) => {
   try {
     const snapshot = createSnapshot('manual')
     ok(res, {
@@ -749,7 +920,7 @@ app.post('/api/storage/backup', adminOnly, (req, res) => {
   }
 })
 
-app.post('/api/storage/cloud-sync', adminOnly, async (req, res) => {
+app.post('/api/storage/cloud-sync', platformOnly, async (req, res) => {
   try {
     const result = await syncCloudNow('manual')
     if (!result.configured) return fail(res, '云端存储未配置', 400)
@@ -1201,6 +1372,29 @@ app.post('/api/ocr', async (req, res) => {
   })
 })
 
+app.post('/api/ai/gift-plan', async (req, res) => {
+  const need = String(req.body?.need || '').trim().slice(0, 300)
+  const budget = Number(req.body?.budget)
+  if (!need) return fail(res, '请描述活动需求')
+  if (!Number.isFinite(budget) || budget <= 0) return fail(res, '请输入有效预算')
+  if (budget > 10_000_000) return fail(res, '预算数值过大')
+  const ownerId = ownerOf(req)
+  const products = db
+    .prepare(
+      'SELECT id, name, sku, category, unit, stock, purchase_price, sale_price FROM products WHERE owner_id = ? AND active = 1 ORDER BY name LIMIT 200'
+    )
+    .all(ownerId)
+  if (!products.length) return fail(res, '当前工作区暂无商品，无法匹配礼品方案', 404)
+  try {
+    const result = await planGift({ need, budget, products })
+    if (!result.plans.length) return fail(res, '预算内暂无可搭配的商品，请调整需求或预算')
+    ok(res, result)
+  } catch (error) {
+    console.error('[gift-ai] 匹配失败：', error?.message || 'Error')
+    fail(res, '智能选品失败，请稍后重试', 502)
+  }
+})
+
 app.post('/api/voice/parse', async (req, res) => {
   const text = String(req.body?.text || '').trim().slice(0, 500)
   if (!text) return fail(res, '请提供语音识别文本')
@@ -1364,6 +1558,12 @@ app.listen(PORT, '0.0.0.0', () => {
   } else {
     console.log('[voice-ai] 未配置语音语义解析模型，使用本地解析')
   }
+  const giftAi = giftAiInfo()
+  console.log(
+    giftAi.configured
+      ? `[gift-ai] AI 选品已启用（model=${giftAi.model}）`
+      : '[gift-ai] 未配置 AI 选品模型，使用本地匹配'
+  )
   if (feishuConfigured()) {
     console.log(`[feishu] 数据变动通知已启用（账号：${process.env.FEISHU_NOTIFY_ACCOUNT || 'openlabadmin'}）`)
   } else {

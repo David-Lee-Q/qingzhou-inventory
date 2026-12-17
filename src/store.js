@@ -16,7 +16,8 @@ export const store = reactive({
   online: false,
   lastSync: 0,
   toasts: [],
-  lightbox: null
+  lightbox: null,
+  tourToken: 0
 })
 
 let events = null
@@ -38,13 +39,6 @@ export async function loadSettings() {
     const data = await api.get('/settings')
     store.settings = { ...store.settings, ...data }
     applyBranding(store.settings)
-    if (data.system_name) {
-      document.title = data.system_name
-      const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]')
-      const appName = document.querySelector('meta[name="application-name"]')
-      if (appleTitle) appleTitle.setAttribute('content', data.system_name)
-      if (appName) appName.setAttribute('content', data.system_name)
-    }
   } catch {
     /* ignore */
   }
@@ -115,6 +109,15 @@ export function toast(message, type = 'success') {
 
 export function showImage(url) {
   store.lightbox = url
+}
+
+export function tourStorageKey() {
+  const scope = store.user?.owner_id || store.user?.tenant?.id || store.user?.id || 'guest'
+  return `qingzhou-tour-v1-${scope}`
+}
+
+export function restartTour() {
+  store.tourToken += 1
 }
 
 export function resetStore() {

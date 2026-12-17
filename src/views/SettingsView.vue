@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, downloadCsv } from '../lib/api'
-import { loadSettings, resetStore, store, toast } from '../store'
+import { loadSettings, resetStore, restartTour, store, toast, tourStorageKey } from '../store'
 import { daysAgoKey, dayKey, fmtDateTime } from '../lib/format'
 import { isIOSDevice, isMobileDevice, isStandalone } from '../lib/pwa'
 import { downloadImageAsPng, pickAndUploadPng } from '../lib/image'
@@ -14,6 +14,7 @@ import ConfirmDialog from '../components/ConfirmDialog.vue'
 
 const router = useRouter()
 const isAdmin = computed(() => store.user?.role === 'admin')
+const isPlatform = computed(() => isAdmin.value && Boolean(store.user?.is_platform))
 
 const brandForm = reactive({
   system_name: store.settings.system_name || '轻舟进销存',
@@ -77,6 +78,11 @@ const disabling = ref(false)
 const storage = ref(null)
 const storageLoading = ref(false)
 const storageBusy = ref('')
+
+const tenant = ref(null)
+const tenantName = ref('')
+const tenantSaving = ref(false)
+const tenantExporting = ref(false)
 
 const standalone = ref(isStandalone())
 const isIOS = computed(() => isIOSDevice())
@@ -158,6 +164,69 @@ function fmtTs(ms) {
   return ms ? fmtDateTime(new Date(ms).toISOString()) : '暂无'
 }
 
+async function loadTenant() {
+  try {
+    tenant.value = await api.get('/tenant')
+    tenantName.value = tenant.value.name || ''
+  } catch (err) {
+    toast(err.message || '读取工作区失败', 'error')
+  }
+}
+
+async function saveTenant() {
+  const name = tenantName.value.trim()
+  if (name.length < 2) return toast('工作区名称至少 2 个字符', 'error')
+  tenantSaving.value = true
+  try {
+    tenant.value = await api.put('/tenant', { name })
+    tenantName.value = tenant.value.name
+    if (store.user) {
+      store.user = { ...store.user, tenant: { ...(store.user.tenant || {}), name: tenant.value.name } }
+    }
+    toast('工作区名称已更新')
+  } catch (err) {
+    toast(err.message || '保存工作区失败', 'error')
+  } finally {
+    tenantSaving.value = false
+  }
+}
+
+async function exportWorkspace() {
+  tenantExporting.value = true
+  try {
+    const res = await fetch('/api/tenant/export', { credentials: 'same-origin' })
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}))
+      throw new Error(payload.message || '工作区导出失败')
+    }
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `工作区数据-${tenant.value?.name || '当前工作区'}-${dayKey()}.json`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 2000)
+    toast('当前工作区数据已导出')
+  } catch (err) {
+    toast(err.message || '工作区导出失败', 'error')
+  } finally {
+    tenantExporting.value = false
+  }
+}
+
+function startGuide() {
+  try {
+    localStorage.removeItem(tourStorageKey())
+  } catch {
+    /* ignore */
+  }
+  if (router.currentRoute.value.path !== '/') router.push('/')
+  setTimeout(() => restartTour(), 350)
+  toast('正在打开首用引导', 'info')
+}
+
 async function loadStorageStatus() {
   if (!isAdmin.value) return
   storageLoading.value = true
@@ -207,6 +276,7 @@ async function copyLink() {
 }
 
 onMounted(() => {
+  loadTenant()
   if (isAdmin.value) {
     loadUsers()
     loadStorageStatus()
@@ -516,6 +586,73 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
       </article>
     </section>
 
+    <section class="card workspace-card">
+      <div class="card-head">
+        <div>
+          <h3>工作区与多租户</h3>
+          <p>每个工作区拥有独立的商品、台账、成员、品牌与 MCP 密钥</p>
+        </div>
+        <span class="workspace-plan" :class="{ platform: tenant?.is_platform }">
+          {{ tenant?.is_platform ? '平台工作区' : '独立工作区' }}
+        </span>
+      </div>
+      <div v-if="tenant" class="workspace-body">
+        <div class="workspace-main">
+          <label class="field">
+            <span class="field-label">工作区名称</span>
+            <div class="workspace-name-row">
+              <input v-model="tenantName" type="text" maxlength="30" :disabled="!isAdmin" placeholder="如：城东便利店" />
+              <button v-if="isAdmin" type="button" class="btn btn-primary btn-sm" :disabled="tenantSaving" @click="saveTenant">
+                {{ tenantSaving ? '保存中…' : '保存名称' }}
+              </button>
+            </div>
+            <span class="field-hint">用于区分不同门店或企业，仅影响工作区显示名称。</span>
+          </label>
+          <div class="workspace-meta">
+            <div>
+              <span>工作区编号</span>
+              <p>T-{{ String(tenant.id).padStart(4, '0') }}</p>
+            </div>
+            <div>
+              <span>成员账号</span>
+              <p>{{ tenant.counts?.active_members || 0 }} / {{ tenant.counts?.members || 0 }} 个启用</p>
+            </div>
+            <div>
+              <span>商品档案</span>
+              <p>{{ tenant.counts?.products || 0 }} 个</p>
+            </div>
+            <div>
+              <span>台账记录</span>
+              <p>{{ tenant.counts?.records || 0 }} 条</p>
+            </div>
+          </div>
+          <div class="workspace-isolation">
+            <span>已隔离数据</span>
+            <div class="workspace-chips">
+              <span v-for="item in tenant.isolation" :key="item" class="workspace-chip">
+                <AppIcon name="check" :size="12" />{{ item }}
+              </span>
+            </div>
+          </div>
+        </div>
+        <aside class="workspace-side">
+          <p>当前工作区与其他账号互不可见。新成员加入后继承同一工作区，共享库存与台账。</p>
+          <div class="workspace-actions">
+            <button v-if="isAdmin" type="button" class="btn btn-ghost btn-sm" :disabled="tenantExporting" @click="exportWorkspace">
+              <AppIcon name="download" :size="15" /> {{ tenantExporting ? '导出中…' : '导出当前工作区' }}
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" @click="startGuide">
+              <AppIcon name="spark" :size="15" /> 重新查看新手引导
+            </button>
+          </div>
+          <p class="workspace-note">
+            <AppIcon name="lock" :size="13" />
+            {{ tenant.is_platform ? '平台工作区可使用全库备份与云端同步。' : '独立工作区只可导出本工作区数据，全库备份仅平台工作区可用。' }}
+          </p>
+        </aside>
+      </div>
+    </section>
+
     <section v-if="isAdmin" class="card members-card">
       <div class="card-head">
         <div>
@@ -618,17 +755,17 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
       </div>
       <p v-if="storage && !storage.cloud.configured" class="storage-note">
         <AppIcon name="lock" :size="14" />
-        数据已持久化在云工作区数据库并自动生成快照。配置 S3 兼容对象存储后，可进一步启用异地云端备份与灾难恢复。
+        {{ isPlatform ? '数据已持久化在云工作区数据库并自动生成快照。配置 S3 兼容对象存储后，可进一步启用异地云端备份与灾难恢复。' : '当前工作区数据已独立存储。全库快照与云端同步仅平台工作区可用，可使用上方「导出当前工作区」留存副本。' }}
       </p>
       <p v-if="storage?.cloud.lastError" class="storage-error">
         <AppIcon name="alert" :size="14" />{{ storage.cloud.lastError }}
       </p>
       <div class="storage-actions">
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="storageBusy === 'backup'" @click="storageBackup">
+        <button v-if="isPlatform" type="button" class="btn btn-ghost btn-sm" :disabled="storageBusy === 'backup'" @click="storageBackup">
           <AppIcon name="layers" :size="15" /> {{ storageBusy === 'backup' ? '备份中…' : '立即备份' }}
         </button>
         <button
-          v-if="storage?.cloud.configured"
+          v-if="isPlatform && storage?.cloud.configured"
           type="button"
           class="btn btn-primary btn-sm"
           :disabled="storageBusy === 'sync'"
@@ -661,7 +798,7 @@ const roleLabel = (role) => (role === 'admin' ? '管理员' : '操作员')
             <span><strong>导出近 90 天台账</strong><em>完整出入库与盘点明细</em></span>
             <AppIcon name="download" :size="16" />
           </button>
-          <button v-if="isAdmin" type="button" class="data-action" :disabled="backingUp" @click="backup">
+          <button v-if="isPlatform" type="button" class="data-action" :disabled="backingUp" @click="backup">
             <span class="data-icon tone-purple"><AppIcon name="layers" :size="19" /></span>
             <span><strong>{{ backingUp ? '正在备份…' : '备份数据库' }}</strong><em>下载完整数据文件，妥善保管</em></span>
             <AppIcon name="download" :size="16" />
