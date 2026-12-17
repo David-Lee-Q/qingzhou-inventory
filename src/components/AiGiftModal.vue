@@ -21,11 +21,117 @@ const sourceLabel = computed(() =>
 )
 
 function close() {
-  emit('update:modelValue', false)
+  const island = islandOf(document.querySelector('.ai-island-mask'))
+  if (!island) {
+    emit('update:modelValue', false)
+    return
+  }
+  let emitted = false
+  const finish = () => {
+    if (emitted) return
+    emitted = true
+    emit('update:modelValue', false)
+  }
+  const anim = collapseAnim(island)
+  anim.finished.then(finish).catch(finish)
+  window.setTimeout(finish, 380)
 }
 
 function onKey(event) {
   if (event.key === 'Escape') close()
+}
+
+function islandOf(mask) {
+  return mask?.querySelector('.ai-island') || null
+}
+
+function btnRect() {
+  const el = document.querySelector('.ai-pick-btn')
+  return el ? el.getBoundingClientRect() : null
+}
+
+function islandRect() {
+  const btn = btnRect()
+  const island = islandOf(document.querySelector('.ai-island-mask'))
+  if (!btn || !island) return null
+  const ir = island.getBoundingClientRect()
+  return {
+    dx: btn.left + btn.width / 2 - (ir.left + ir.width / 2),
+    dy: btn.top + btn.height / 2 - (ir.top + ir.height / 2),
+    sx: Math.max(btn.width / ir.width, 0.06),
+    sy: Math.max(btn.height / ir.height, 0.06)
+  }
+}
+
+function expandAnim(island) {
+  const map = islandRect()
+  const start = map
+    ? `translate(${map.dx}px, ${map.dy}px) scale(${map.sx}, ${map.sy})`
+    : 'scale(0.3)'
+  return island.animate(
+    [
+      { transform: start, opacity: 0.35, borderRadius: '999px' },
+      { transform: 'translate(0, 0) scale(1, 1)', opacity: 1, borderRadius: '30px' }
+    ],
+    { duration: 500, easing: 'cubic-bezier(0.22, 1.28, 0.36, 1)', fill: 'both' }
+  )
+}
+
+function collapseAnim(island) {
+  const map = islandRect()
+  const frames = map
+    ? [
+        { transform: 'translate(0, 0) scale(1, 1)', opacity: 1, borderRadius: '30px' },
+        {
+          transform: `translate(${map.dx}px, ${map.dy}px) scale(${map.sx}, ${map.sy})`,
+          opacity: 0,
+          borderRadius: '999px'
+        }
+      ]
+    : [
+        { transform: 'scale(1)', opacity: 1 },
+        { transform: 'scale(0.92)', opacity: 0 }
+      ]
+  return island.animate(frames, {
+    duration: 300,
+    easing: 'cubic-bezier(0.4, 0, 0.7, 0.2)',
+    fill: 'forwards'
+  })
+}
+
+function beforeEnter(el) {
+  const island = islandOf(el)
+  if (!island) return
+  const anim = expandAnim(island)
+  anim.finished.then(() => {
+    island.style.cssText = ''
+  }).catch(() => {})
+}
+
+function enter(el, done) {
+  const island = islandOf(el)
+  if (!island) return done()
+  const anim = expandAnim(island)
+  anim.finished.then(done).catch(done)
+  window.setTimeout(done, 650)
+}
+
+function beforeLeave(el) {
+  const island = islandOf(el)
+  if (!island) return
+  const anim = collapseAnim(island)
+  anim.finished.catch(() => {})
+}
+
+
+
+function leave(el, done) {
+  window.setTimeout(done, 320)
+}
+
+function afterLeave(el) {
+  const island = islandOf(el)
+  if (island) island.style.cssText = ''
 }
 
 watch(
@@ -81,7 +187,14 @@ async function matchPlans() {
 
 <template>
   <Teleport to="body">
-    <Transition name="ai-island">
+    <Transition
+      name="ai-island"
+      @before-enter="beforeEnter"
+      @enter="enter"
+      @before-leave="beforeLeave"
+      @leave="leave"
+      @after-leave="afterLeave"
+    >
       <div v-if="modelValue" class="ai-island-mask" @click.self="close">
         <div class="ai-island" role="dialog" aria-modal="true" aria-label="AI 选品">
           <div class="ai-island-glow" aria-hidden="true"></div>

@@ -9201,13 +9201,15 @@ html[data-theme="black"] .rank-3 {
   position: relative;
   width: min(540px, 100%);
   padding: 18px 20px 20px;
-  border-radius: 32px;
-  background: radial-gradient(120% 120% at 50% 0%, #1a2230 0%, #0a0c11 46%, #050507 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  border-radius: 30px;
+  background: linear-gradient(165deg, rgba(96, 165, 250, 0.3) 0%, rgba(30, 58, 138, 0.52) 38%, rgba(8, 15, 34, 0.9) 78%);
+  border: 1px solid rgba(147, 197, 253, 0.38);
+  box-shadow: 0 30px 90px rgba(15, 42, 90, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(22px) saturate(1.5);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
   color: #f4f7fc;
   overflow: hidden;
-  transform-origin: 50% 0;
+  transform-origin: 50% 50%;
 }
 
 .ai-island-glow {
@@ -9219,38 +9221,13 @@ html[data-theme="black"] .rank-3 {
   pointer-events: none;
 }
 
-.ai-island-enter-active .ai-island {
-  animation: island-in 0.46s cubic-bezier(0.22, 1.28, 0.36, 1);
+.ai-island-mask {
+  transition: background 0.28s ease;
 }
 
-.ai-island-leave-active {
-  transition: opacity 0.2s ease;
-}
-
+.ai-island-enter-from,
 .ai-island-leave-to {
-  opacity: 0;
-}
-
-.ai-island-leave-active .ai-island {
-  transform: scale(0.96) translateY(-8px);
-  transition: transform 0.2s ease;
-}
-
-@keyframes island-in {
-  0% {
-    opacity: 0;
-    transform: translateY(-12px) scale(0.28, 0.32);
-    border-radius: 999px;
-  }
-  60% {
-    opacity: 1;
-    border-radius: 999px;
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-    border-radius: 32px;
-  }
+  background: rgba(4, 7, 14, 0);
 }
 
 .ai-island-head {
@@ -9334,8 +9311,8 @@ html[data-theme="black"] .rank-3 {
 .ai-field input {
   width: 100%;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(147, 197, 253, 0.28);
+  background: rgba(13, 27, 54, 0.55);
   color: #fff;
   padding: 10px 14px;
   font-size: 13px;
@@ -9491,8 +9468,8 @@ html[data-theme="black"] .rank-3 {
 .ai-tier {
   padding: 10px 12px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(147, 197, 253, 0.08);
+  border: 1px solid rgba(147, 197, 253, 0.16);
 }
 
 .ai-tier-head {
