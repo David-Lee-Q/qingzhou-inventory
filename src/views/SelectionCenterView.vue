@@ -329,7 +329,7 @@ onMounted(() => {
         </label>
         <label class="sel-field sel-budget">
           <span>总预算（元）</span>
-          <input v-model="form.budget" type="number" min="0" placeholder="例如 500" class="sel-budget-input" />
+          <input v-model="form.budget" type="number" min="0" placeholder="例如 500" />
         </label>
       </div>
 
@@ -380,7 +380,10 @@ onMounted(() => {
           增加奖项
         </button>
         <div class="sel-total">
-          <span>总成本 {{ money(totalCost) }} · 总数量 {{ totalQty }} 件</span>
+          <span>
+            <span class="sel-total-cost">总成本 {{ money(totalCost) }}</span>
+            <span class="sel-total-qty"> · 总数量 {{ totalQty }} 件</span>
+          </span>
           <span v-if="budgetOk === null" class="sel-range">填写预算后自动核算区间</span>
           <span v-else-if="budgetOk" class="sel-range ok">在预算 80%~120% 区间内</span>
           <span v-else class="sel-range bad">
@@ -405,11 +408,10 @@ onMounted(() => {
         <header class="sel-record-head">
           <strong>{{ record.title }}</strong>
           <span class="sel-source" :class="record.source">{{ sourceLabel(record.source) }}</span>
-          <span class="sel-record-total">{{ money(record.total) }}</span>
+          <span class="sel-record-total">总成本 {{ money(record.total) }}</span>
         </header>
         <p class="sel-record-meta">
-          {{ record.need || '未填写活动需求' }} ·
-          <span class="sel-budget-text">预算 {{ money(record.budget) }}</span> · 共 {{ record.quantity }} 件 ·
+          {{ record.need || '未填写活动需求' }} · 预算 {{ money(record.budget) }} · 共 {{ record.quantity }} 件 ·
           {{ fmtFullDateTime(record.created_at) }}
         </p>
         <div class="sel-record-tiers">

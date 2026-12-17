@@ -10022,9 +10022,10 @@ body.modal-open .ring-2 {
 
 .sel-record-total {
   margin-left: auto;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--primary-700);
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--red);
+  letter-spacing: -0.2px;
 }
 
 .sel-record-meta {
@@ -10152,16 +10153,6 @@ body.modal-open .ring-2 {
 }
 
 .sel-field input.sel-budget-input,
-.sel-budget-input {
-  color: var(--red);
-  font-weight: 700;
-}
-
-.sel-budget-text {
-  color: var(--red);
-  font-weight: 700;
-}
-
 .sel-edit-note {
   display: flex;
   align-items: center;
@@ -10175,4 +10166,16 @@ body.modal-open .ring-2 {
 
 .sel-edit-note .sel-link {
   margin-left: auto;
+}
+
+.sel-total-cost {
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--red);
+  letter-spacing: -0.2px;
+}
+
+.sel-total-qty {
+  font-size: 12px;
+  color: var(--ink-2);
 }
