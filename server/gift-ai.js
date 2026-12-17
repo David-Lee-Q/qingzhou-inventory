@@ -155,60 +155,97 @@ function spendRatios(count) {
   return raw.map((value) => value / sum)
 }
 
-function buildConstrainedPlan(budget, constraints, scored) {
+function buildConstrainedPlan(budget, constraints, scored, report = { reasons: [] }) {
   const tierCount = constraints.tiers || 4
   const quantity = constraints.quantity || 0
   if (!quantity) return null
   const quota = allocateQuantity(quantity, tierCount)
   const ratios = spendRatios(tierCount)
-  const tiers = []
-  const used = new Set()
+  const pools = []
   for (let i = 0; i < tierCount; i += 1) {
     const q = quota[i]
     const target = budget * ratios[i]
-    const candidates = [...scored].sort((a, b) => {
-      const diff = Math.abs(priceOf(a.product) * q - target) - Math.abs(priceOf(b.product) * q - target)
-      if (diff !== 0) return diff
-      return b.score - a.score
-    })
-    let tier = null
-    for (const item of candidates) {
-      const product = item.product
-      if (used.has(product.id)) continue
-      const price = priceOf(product)
-      const stock = Math.floor(Number(product.stock) || 0)
-      if (price <= 0 || stock < q) continue
-      used.add(product.id)
-      tier = {
-        award: AWARD_SEQUENCE[i] || `奖项${i + 1}`,
-        amount: round2(price * q),
-        quantity: q,
-        items: [
-          {
-            product_id: product.id,
-            name: product.name,
-            category: product.category || '',
-            unit: product.unit || '件',
-            image: coverOf(product),
-            qty: q,
-            unit_price: round2(price),
-            subtotal: round2(price * q)
-          }
-        ]
-      }
-      break
+    const cand = scored
+      .filter((item) => {
+        const stock = Math.floor(Number(item.product.stock) || 0)
+        return priceOf(item.product) > 0 && stock >= q
+      })
+      .sort((a, b) => {
+        const diff = Math.abs(priceOf(a.product) * q - target) - Math.abs(priceOf(b.product) * q - target)
+        if (diff !== 0) return diff
+        return b.score - a.score
+      })
+      .slice(0, 8)
+    if (!cand.length) {
+      report.reasons.push(`${AWARD_SEQUENCE[i] || `奖项${i + 1}`}需要 ${q} 份，商品库中没有库存不少于该数量的商品`)
+      return null
     }
-    if (!tier) return null
-    tiers.push(tier)
+    pools.push(cand)
   }
-  const total = round2(tiers.reduce((sum, tier) => sum + tier.amount, 0))
-  const totalQty = tiers.reduce((sum, tier) => sum + tier.quantity, 0)
-  if (total < budget * 0.8 || total > budget * 1.2) return null
+  const low = budget * 0.8
+  const high = budget * 1.2
+  let best = null
+  let bestOutside = null
+  const chosen = new Array(tierCount).fill(null)
+  const usedIds = new Set()
+  const dfs = (depth, sum) => {
+    if (depth === tierCount) {
+      if (sum >= low && sum <= high) {
+        if (!best || Math.abs(sum - budget) < Math.abs(best.total - budget)) {
+          best = { total: sum, pick: chosen.slice() }
+        }
+      } else {
+        const distance = sum < low ? low - sum : sum - high
+        if (!bestOutside || distance < bestOutside.distance) bestOutside = { distance, total: sum }
+      }
+      return
+    }
+    const q = quota[depth]
+    for (const item of pools[depth]) {
+      if (usedIds.has(item.product.id)) continue
+      usedIds.add(item.product.id)
+      chosen[depth] = item
+      dfs(depth + 1, round2(sum + priceOf(item.product) * q))
+      usedIds.delete(item.product.id)
+      chosen[depth] = null
+    }
+  }
+  dfs(0, 0)
+  if (!best) {
+    if (bestOutside) {
+      report.reasons.push(`按 ${tierCount} 档、${quantity} 份组合，最接近的金额为 ${round2(bestOutside.total)} 元，仍不在 ${round2(low)}~${round2(high)} 元区间内`)
+    } else {
+      report.reasons.push('商品组合无法满足份数与档位的硬性约束')
+    }
+    return null
+  }
+  const tiers = best.pick.map((item, index) => {
+    const product = item.product
+    const price = priceOf(product)
+    const q = quota[index]
+    return {
+      award: AWARD_SEQUENCE[index] || `奖项${index + 1}`,
+      amount: round2(price * q),
+      quantity: q,
+      items: [
+        {
+          product_id: product.id,
+          name: product.name,
+          category: product.category || '',
+          unit: product.unit || '件',
+          image: coverOf(product),
+          qty: q,
+          unit_price: round2(price),
+          subtotal: round2(price * q)
+        }
+      ]
+    }
+  })
   return {
     title: `${CN_TIER_TITLE[tierCount] || tierCount}奖项方案`,
-    reason: `按 ${tierCount} 档奖项、共 ${totalQty} 份分配预算，金额合计贴近预算`,
-    total,
-    quantity: totalQty,
+    reason: `按 ${tierCount} 档奖项、共 ${quantity} 份分配预算，金额合计贴近预算`,
+    total: round2(best.total),
+    quantity,
     budget,
     tiers
   }
@@ -386,7 +423,7 @@ function scoreProduct(product, tokens) {
   return score
 }
 
-function localPlans(need, budget, products, constraints = {}, relaxed = false, hard = false) {
+function localPlans(need, budget, products, constraints = {}, relaxed = false, hard = false, report = { reasons: [] }) {
   const tokens = needTokens(need)
   const available = products.filter((product) => priceOf(product) > 0)
   if (!available.length) return []
@@ -394,7 +431,7 @@ function localPlans(need, budget, products, constraints = {}, relaxed = false, h
   const matched = scored.filter((item) => item.score >= 10).map((item) => item.product)
   const pool = matched.length >= 4 ? matched : scored.map((item) => item.product)
   if (hard && constraints.quantity) {
-    const plan = buildConstrainedPlan(budget, constraints, scored)
+    const plan = buildConstrainedPlan(budget, constraints, scored, report)
     return plan ? [plan] : []
   }
   const plan = buildLocalPlan(need, budget, pool, pool)
@@ -536,9 +573,12 @@ ${catalog}
       console.error('[gift-ai] 模型匹配失败，使用本地匹配：', error?.message || error?.status || error?.name || 'Error')
     }
   }
-  const plans = localPlans(need, budget, products, constraints, relaxed, hard)
+  const report = { reasons: [] }
+  const plans = localPlans(need, budget, products, constraints, relaxed, hard, report)
   if (!plans.length && hard) {
-    return { source: 'none', model: '', plans: [], constraints, adjusted: false, conflict: buildConflict(constraints, budget, products) }
+    const conflict = buildConflict(constraints, budget, products)
+    conflict.reasons = [...conflict.reasons, ...report.reasons]
+    return { source: 'none', model: '', plans: [], constraints, adjusted: false, conflict }
   }
   return { source: 'local', model: '', plans, constraints, adjusted: Boolean(relaxed && (constraints.tiers || constraints.quantity)) }
 }
