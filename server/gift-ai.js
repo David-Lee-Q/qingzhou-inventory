@@ -98,9 +98,8 @@ const TIER_RATIOS = [
   { award: '参与奖', ratio: 0.15 }
 ]
 
-function buildTier(award, target, candidates, budget) {
+function buildTier(award, target, candidates, used) {
   const items = []
-  const used = new Set()
   let remaining = target
   for (const product of candidates) {
     if (items.length >= 3) break
@@ -133,12 +132,12 @@ function buildTier(award, target, candidates, budget) {
 
 function buildLocalPlan(need, budget, products, scored) {
   const tiers = []
-  let remaining = budget
+  const used = new Set()
   for (let i = 0; i < TIER_RATIOS.length; i += 1) {
     const level = TIER_RATIOS[i]
     const target = round2(budget * level.ratio)
     const ordered = i === 0 ? [...scored].sort((a, b) => priceOf(b) - priceOf(a)) : scored
-    const tier = buildTier(level.award, target, ordered, budget)
+    const tier = buildTier(level.award, target, ordered, used)
     if (tier) tiers.push(tier)
   }
   if (!tiers.length) return null
@@ -169,9 +168,9 @@ function normalizePlans(rawPlans, products, budget) {
   const plans = []
   for (const raw of Array.isArray(rawPlans) ? rawPlans : []) {
     const tiers = []
+    const used = new Set()
     for (const rawTier of Array.isArray(raw?.tiers) ? raw.tiers : []) {
       const items = []
-      const used = new Set()
       for (const rawItem of Array.isArray(rawTier?.items) ? rawTier.items : []) {
         const product = byId.get(Number(rawItem?.product_id))
         if (!product || used.has(product.id)) continue
@@ -305,7 +304,7 @@ ${catalog}
 1. 每个方案设置 2~4 个奖项等级（如一/二/三等奖、参与奖），奖项名称与活动场景匹配。
 2. product_id 必须来自上面的商品列表，禁止编造；每个奖项 1~3 个商品。
 3. qty 为正整数且不超过库存；库存为 0 的商品忽略。
-4. 每个方案所有奖项金额合计不得超过总预算，并尽量接近预算（不低于 80%）。
+4. 每个方案所有奖项金额合计不得超过总预算，并尽量接近预算（不低于 80%）；同一商品在同一方案的不同奖项中不得重复出现。
 5. 高档奖项选价值感强的商品，低档奖项选单价低、数量多的商品；理由说明匹配度。`
       const models = [provider.model]
       for (const name of String(process.env.GIFT_AI_FALLBACK_MODELS || 'cosmo-mind-vl-think').split(',')) {
