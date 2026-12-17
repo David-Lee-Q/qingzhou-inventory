@@ -113,7 +113,7 @@ export function showImage(url) {
 
 export function tourStorageKey() {
   const scope = store.user?.owner_id || store.user?.tenant?.id || store.user?.id || 'guest'
-  return `qingzhou-tour-v1-${scope}`
+  return `qingzhou-tour-v2-${scope}`
 }
 
 export function restartTour() {

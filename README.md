@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/MySQL-8-4479A1?logo=mysql" alt="MySQL">
     <img src="https://img.shields.io/badge/Node.js-22-339933?logo=node.js" alt="Node.js">
     <img src="https://img.shields.io/badge/MCP-HTTP-6F42C1" alt="MCP">
-    <img src="https://img.shields.io/badge/Version-1.7.0-004BAA" alt="Version">
+    <img src="https://img.shields.io/badge/Version-1.8.0-004BAA" alt="Version">
   </p>
 
   <p>
@@ -33,6 +33,8 @@
 - **AI 识图** - 最多 3 张包装图合并识别，自动提取名称、规格、条码、SN、分类、单位与价格
 - **语音开单** - 浏览器语音识别结合 AI 语义解析，自动匹配商品、数量与单据类型
 - **出入库开单** - 入库与出库分开展示，支持扫条形码匹配商品，凭证照片必传，提交后实时更新库存与台账
+- **AI 选品** - 输入活动场景、预算与份数自动匹配商品生成奖项方案；档位与份数按硬约束执行，无解时返回冲突提示，确认后可自动调整
+- **选品中心** - 收藏 AI 方案或自主搭配奖项商品，总成本按零售货值核算并加粗红字展示，记录支持手动修改与删除
 - **实时库存** - 库存清单、分类统计、补货提醒、扫码盘点与导出
 - **库存台账** - 入库、出库、盘点记录可追溯，支持搜索、筛选与 CSV 导出
 - **经营统计** - 金额与数量趋势、库存结构、热销商品、客户/渠道贡献
@@ -212,6 +214,26 @@ npm run dev
         <li>出库、入库两条折线</li>
         <li>库存结构与热销排行</li>
         <li>客户/渠道贡献</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <h4>AI 选品</h4>
+      <ul>
+        <li>输入场景、预算与份数生成奖项方案</li>
+        <li>档位数量与份数硬约束</li>
+        <li>无解冲突提示与确认自动调整</li>
+        <li>方案一键收藏到选品中心</li>
+      </ul>
+    </td>
+    <td>
+      <h4>选品中心</h4>
+      <ul>
+        <li>收藏 AI 方案与自主搭配</li>
+        <li>总成本按零售货值核算</li>
+        <li>预算 80%~120% 区间校验</li>
+        <li>记录手动修改与明细查看</li>
       </ul>
     </td>
   </tr>

@@ -30,7 +30,7 @@ const navGroups = [
     items: [
       { path: '/', label: '经营总览', icon: 'dashboard', tour: 'nav-dashboard' },
       { path: '/orders', label: '开单中心', icon: 'cart', tour: 'nav-orders' },
-      { path: '/selection', label: '选品中心', icon: 'star' }
+      { path: '/selection', label: '选品中心', icon: 'star', tour: 'nav-selection' }
     ]
   },
   {
@@ -81,9 +81,19 @@ const quickTourStep = {
 
 const commonTourSteps = [
   {
+    target: '[data-tour="ai-pick"]',
+    title: 'AI选品',
+    description: '说出活动场景、预算与份数，自动匹配商品生成奖项方案。'
+  },
+  {
     target: '[data-tour="nav-orders"]',
     title: '开单中心',
     description: '集中处理入库、出库与盘点，提交后自动更新库存并生成台账。'
+  },
+  {
+    target: '[data-tour="nav-selection"]',
+    title: '选品中心',
+    description: '收藏礼品方案，自主搭配奖项并按零售货值核算总成本。'
   },
   {
     target: '[data-tour="nav-products"]',
@@ -258,7 +268,7 @@ watch(
           <RouterLink to="/settings" class="icon-btn topbar-settings-link" title="系统设置">
             <AppIcon name="settings" :size="18" />
           </RouterLink>
-          <button class="quick-btn ai-pick-btn" type="button" @click="aiOpen = true">
+          <button class="quick-btn ai-pick-btn" type="button" data-tour="ai-pick" @click="aiOpen = true">
             <AppIcon name="spark" :size="17" /><span>AI选品</span>
           </button>
           <button class="quick-btn quick-in" type="button" data-tour="quick-in" @click="openQuick('in')">
