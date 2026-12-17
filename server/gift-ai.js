@@ -37,7 +37,7 @@ function readProvider() {
       key,
       model,
       timeoutMs: readNumber(process.env.GIFT_AI_TIMEOUT_MS, 18_000),
-      maxTokens: readNumber(process.env.GIFT_AI_MAX_TOKENS, 1200)
+      maxTokens: readNumber(process.env.GIFT_AI_MAX_TOKENS, 1600)
     }
   }
   return null
@@ -141,17 +141,31 @@ function buildLocalPlan(need, budget, products, scored) {
     if (tier) tiers.push(tier)
   }
   if (!tiers.length) return null
-  const total = round2(tiers.reduce((sum, tier) => sum + tier.amount, 0))
-  if (total < budget * 0.8 || total > budget * 1.2) return null
-  const quantity = tiers.reduce((sum, tier) => sum + tier.quantity, 0)
-  const title = tiers.length >= 3 ? '四档奖项方案' : '精简奖项方案'
+  let chosen = tiers
+  let total = round2(tiers.reduce((sum, tier) => sum + tier.amount, 0))
+  if (total < budget * 0.8 || total > budget * 1.2) {
+    chosen = null
+    for (let cut = tiers.length - 1; cut >= 1; cut -= 1) {
+      const subset = tiers.slice(0, cut)
+      const sum = round2(subset.reduce((acc, tier) => acc + tier.amount, 0))
+      if (sum >= budget * 0.8 && sum <= budget * 1.2) {
+        chosen = subset
+        total = sum
+        break
+      }
+    }
+    if (!chosen) return null
+  }
+  const finalTiers = chosen
+  const quantity = finalTiers.reduce((sum, tier) => sum + tier.quantity, 0)
+  const title = finalTiers.length >= 3 ? '四档奖项方案' : '精简奖项方案'
   return {
     title,
-    reason: `按预算划分 ${tiers.length} 个奖项等级，金额合计贴近预算，礼品覆盖高中低档位`,
+    reason: `按预算划分 ${finalTiers.length} 个奖项等级，金额合计贴近预算，礼品覆盖高中低档位`,
     total,
     quantity,
     budget,
-    tiers
+    tiers: finalTiers
   }
 }
 
@@ -256,7 +270,7 @@ function localPlans(need, budget, products) {
   if (!available.length) return []
   const scored = available.map((product) => ({ product, score: scoreProduct(product, tokens) }))
   const matched = scored.filter((item) => item.score >= 10).map((item) => item.product)
-  const pool = matched.length ? matched : scored.map((item) => item.product)
+  const pool = matched.length >= 4 ? matched : scored.map((item) => item.product)
   const plan = buildLocalPlan(need, budget, pool, pool)
   return plan ? [plan] : []
 }
@@ -315,20 +329,32 @@ ${catalog}
       let usedModel = provider.model
       let lastStatus = ''
       for (const model of models) {
-        try {
-          payload = await requestAi(provider, {
-            model,
-            messages: [{ role: 'user', content: prompt }],
-            temperature: 0.2,
-            max_tokens: provider.maxTokens,
-            response_format: { type: 'json_object' }
-          })
-          usedModel = model
-          break
-        } catch (error) {
-          lastStatus = error?.status || error?.name || 'Error'
-          if (error?.status !== 403 && error?.status !== 404) break
+        const baseBody = {
+          model,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.2,
+          max_tokens: provider.maxTokens,
+          response_format: { type: 'json_object' }
         }
+        for (const body of [
+          { ...baseBody, chat_template_kwargs: { enable_thinking: false } },
+          baseBody
+        ]) {
+          try {
+            payload = await requestAi(provider, body)
+            usedModel = model
+            break
+          } catch (error) {
+            lastStatus = error?.status || error?.name || 'Error'
+            if (error?.status === 400 || error?.status === 422) continue
+            if (error?.status !== 403 && error?.status !== 404) {
+              payload = null
+              model = ''
+              break
+            }
+          }
+        }
+        if (payload) break
       }
       if (!payload) throw new Error(`gift_ai_failed_${lastStatus}`)
       const message = payload?.choices?.[0]?.message || {}
