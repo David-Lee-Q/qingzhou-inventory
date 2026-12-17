@@ -282,6 +282,7 @@ npm run dev
 | `list_categories` | 分类商品数、库存数量与库存成本 |
 | `list_records` | 入库、出库、盘点台账查询 |
 | `sales_summary` | 日期范围金额、数量与热销排行 |
+| `list_gift_plans` | 选品中心收藏方案、奖项明细与总成本 |
 
 所有工具均为只读查询，按账号工作区隔离。
 

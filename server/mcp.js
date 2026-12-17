@@ -4,7 +4,7 @@ import { db, verifyPassword } from './db.js'
 
 const PROTOCOL_VERSION = '2025-03-26'
 const SERVER_NAME = 'qingzhou-inventory'
-const SERVER_VERSION = '1.7.0'
+const SERVER_VERSION = '1.8.0'
 const DEFAULT_LIMIT = 20
 const MAX_LIMIT = 100
 const authContext = new AsyncLocalStorage()
@@ -68,6 +68,19 @@ export const TOOLS = [
       properties: {
         from: { type: 'string', description: '开始日期 YYYY-MM-DD，默认近 30 天' },
         to: { type: 'string', description: '结束日期 YYYY-MM-DD，默认今天' }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'list_gift_plans',
+    description: '查询选品中心收藏的礼品方案，支持标题关键词与来源筛选，返回奖项明细、总成本与总数量。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '方案标题或活动需求关键词' },
+        source: { type: 'string', enum: ['ai', 'manual'], description: '方案来源：ai 为 AI 选品收藏，manual 为自主搭配' },
+        limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, description: '返回数量，默认 20' }
       },
       additionalProperties: false
     }
@@ -259,6 +272,56 @@ function salesSummary(args = {}) {
   return { range: { from: range.from, to: range.to }, byType, topProducts }
 }
 
+function listGiftPlans(args) {
+  const { ownerId } = ownerForMcp()
+  const limit = clampLimit(args?.limit)
+  const query = String(args?.query || '').trim()
+  const source = String(args?.source || '').trim()
+  if (source && source !== 'ai' && source !== 'manual') throw new Error('source 仅支持 ai 或 manual')
+  const rows = db
+    .prepare('SELECT * FROM gift_plans WHERE owner_id = ? ORDER BY created_at DESC, id DESC LIMIT ?')
+    .all(ownerId, Math.min(limit * 5, 500))
+  const items = []
+  for (const row of rows) {
+    const title = String(row.title || '')
+    const need = String(row.need || '')
+    if (query && !title.includes(query) && !need.includes(query)) continue
+    const src = String(row.source || '')
+    if (source && src !== source) continue
+    let tiers = []
+    try {
+      tiers = JSON.parse(row.tiers || '[]')
+    } catch {
+      tiers = []
+    }
+    items.push({
+      id: row.id,
+      title,
+      reason: String(row.reason || ''),
+      need,
+      budget: +Number(row.budget || 0).toFixed(2),
+      total: +Number(row.total || 0).toFixed(2),
+      quantity: Number(row.quantity || 0),
+      source: src,
+      tiers: tiers.map((tier) => ({
+        award: String(tier?.award || ''),
+        amount: +Number(tier?.amount || 0).toFixed(2),
+        quantity: Number(tier?.quantity || 0),
+        items: (Array.isArray(tier?.items) ? tier.items : []).map((item) => ({
+          name: String(item?.name || ''),
+          qty: Number(item?.qty || 0),
+          unit_price: +Number(item?.unit_price || 0).toFixed(2),
+          subtotal: +Number(item?.subtotal || 0).toFixed(2)
+        }))
+      })),
+      created_at: row.created_at,
+      updated_at: row.updated_at
+    })
+    if (items.length >= limit) break
+  }
+  return { count: items.length, items }
+}
+
 function executeTool(name, args) {
   switch (name) {
     case 'list_products':
@@ -273,6 +336,8 @@ function executeTool(name, args) {
       return listRecords(args)
     case 'sales_summary':
       return salesSummary(args)
+    case 'list_gift_plans':
+      return listGiftPlans(args)
     default:
       throw new Error(`未知工具：${name}`)
   }
