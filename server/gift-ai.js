@@ -91,12 +91,128 @@ function coverOf(product) {
   return String(first || product?.image || '').trim()
 }
 
+const CN_NUM = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 }
+
+function numFromToken(token) {
+  if (/^\d+$/.test(token)) return Number(token)
+  return CN_NUM[token] || null
+}
+
+export function parseConstraints(need) {
+  const text = String(need || '')
+  let tiers = null
+  let quantity = null
+  const tierMatch = text.match(/([0-9一二三四五六七八九十]+)\s*(个奖项|个等级|个档次|档)/)
+  if (tierMatch) tiers = numFromToken(tierMatch[1])
+  const qtyMatch = text.match(/(?<!人手)(?<!每人)([0-9一二三四五六七八九十百]+)\s*(人份|份|套)/)
+  if (qtyMatch) quantity = numFromToken(qtyMatch[1])
+  return { tiers, quantity }
+}
+
+const TIER_SPLIT = {
+  2: [0.35, 0.65],
+  3: [0.15, 0.35, 0.5],
+  4: [0.1, 0.2, 0.3, 0.4],
+  5: [0.1, 0.15, 0.2, 0.25, 0.3]
+}
+
+function allocateQuantity(total, count) {
+  const ratios = TIER_SPLIT[count] || Array.from({ length: count }, () => 1 / count)
+  const quota = ratios.map((ratio) => Math.max(1, Math.round(total * ratio)))
+  let diff = total - quota.reduce((sum, value) => sum + value, 0)
+  for (let i = 0; i < quota.length && diff !== 0; i += 1) {
+    const next = quota[i] + (diff > 0 ? 1 : -1)
+    if (next >= 1) {
+      quota[i] = next
+      diff += diff > 0 ? -1 : 1
+    }
+  }
+  return quota
+}
+
 const TIER_RATIOS = [
   { award: '一等奖', ratio: 0.4 },
   { award: '二等奖', ratio: 0.25 },
   { award: '三等奖', ratio: 0.2 },
   { award: '参与奖', ratio: 0.15 }
 ]
+
+const SPEND_SPLIT = {
+  2: [0.5, 0.5],
+  3: [0.4, 0.35, 0.25],
+  4: [0.3, 0.25, 0.25, 0.2],
+  5: [0.25, 0.22, 0.2, 0.18, 0.15]
+}
+
+const CN_TIER_TITLE = { 1: '单档', 2: '两档', 3: '三档', 4: '四档', 5: '五档' }
+
+const AWARD_SEQUENCE = ['一等奖', '二等奖', '三等奖', '四等奖', '参与奖', '纪念奖', '幸运奖', '优秀奖']
+
+function spendRatios(count) {
+  if (SPEND_SPLIT[count]) return SPEND_SPLIT[count]
+  const raw = Array.from({ length: count }, (_, i) => (count === 1 ? 1 : 1.4 - (i * 0.8) / (count - 1)))
+  const sum = raw.reduce((acc, value) => acc + value, 0)
+  return raw.map((value) => value / sum)
+}
+
+function buildConstrainedPlan(budget, constraints, scored) {
+  const tierCount = constraints.tiers || 4
+  const quantity = constraints.quantity || 0
+  if (!quantity) return null
+  const quota = allocateQuantity(quantity, tierCount)
+  const ratios = spendRatios(tierCount)
+  const tiers = []
+  const used = new Set()
+  for (let i = 0; i < tierCount; i += 1) {
+    const q = quota[i]
+    const target = budget * ratios[i]
+    const candidates = [...scored].sort((a, b) => {
+      const diff = Math.abs(priceOf(a.product) * q - target) - Math.abs(priceOf(b.product) * q - target)
+      if (diff !== 0) return diff
+      return b.score - a.score
+    })
+    let tier = null
+    for (const item of candidates) {
+      const product = item.product
+      if (used.has(product.id)) continue
+      const price = priceOf(product)
+      const stock = Math.floor(Number(product.stock) || 0)
+      if (price <= 0 || stock < q) continue
+      used.add(product.id)
+      tier = {
+        award: AWARD_SEQUENCE[i] || `奖项${i + 1}`,
+        amount: round2(price * q),
+        quantity: q,
+        items: [
+          {
+            product_id: product.id,
+            name: product.name,
+            category: product.category || '',
+            unit: product.unit || '件',
+            image: coverOf(product),
+            qty: q,
+            unit_price: round2(price),
+            subtotal: round2(price * q)
+          }
+        ]
+      }
+      break
+    }
+    if (!tier) return null
+    tiers.push(tier)
+  }
+  const total = round2(tiers.reduce((sum, tier) => sum + tier.amount, 0))
+  const totalQty = tiers.reduce((sum, tier) => sum + tier.quantity, 0)
+  if (total < budget * 0.8 || total > budget * 1.2) return null
+  return {
+    title: `${CN_TIER_TITLE[tierCount] || tierCount}奖项方案`,
+    reason: `按 ${tierCount} 档奖项、共 ${totalQty} 份分配预算，金额合计贴近预算`,
+    total,
+    quantity: totalQty,
+    budget,
+    tiers
+  }
+}
 
 function buildTier(award, target, candidates, used) {
   const items = []
@@ -158,7 +274,7 @@ function buildLocalPlan(need, budget, products, scored) {
   }
   const finalTiers = chosen
   const quantity = finalTiers.reduce((sum, tier) => sum + tier.quantity, 0)
-  const title = finalTiers.length >= 3 ? '四档奖项方案' : '精简奖项方案'
+  const title = `${CN_TIER_TITLE[finalTiers.length] || finalTiers.length}奖项方案`
   return {
     title,
     reason: `按预算划分 ${finalTiers.length} 个奖项等级，金额合计贴近预算，礼品覆盖高中低档位`,
@@ -177,7 +293,7 @@ function normalizeAward(value, index) {
   return matched || text || `奖项${index}`
 }
 
-function normalizePlans(rawPlans, products, budget) {
+function normalizePlans(rawPlans, products, budget, constraints = {}, relaxed = false) {
   const byId = new Map(products.map((product) => [Number(product.id), product]))
   const plans = []
   for (const raw of Array.isArray(rawPlans) ? rawPlans : []) {
@@ -218,6 +334,12 @@ function normalizePlans(rawPlans, products, budget) {
       if (tiers.length >= 4) break
     }
     if (!tiers.length) continue
+    const hard = !relaxed && constraints && (constraints.tiers || constraints.quantity)
+    if (hard) {
+      if (constraints.tiers && tiers.length !== constraints.tiers) continue
+      const qty = tiers.reduce((sum, tier) => sum + tier.quantity, 0)
+      if (constraints.quantity && qty !== constraints.quantity) continue
+    }
     const total = round2(tiers.reduce((sum, tier) => sum + tier.amount, 0))
     if (total < budget * 0.8 || total > budget * 1.2) continue
     const title = String(raw?.title || raw?.name || '').trim().slice(0, 20) || `礼品方案 ${plans.length + 1}`
@@ -264,15 +386,21 @@ function scoreProduct(product, tokens) {
   return score
 }
 
-function localPlans(need, budget, products) {
+function localPlans(need, budget, products, constraints = {}, relaxed = false, hard = false) {
   const tokens = needTokens(need)
   const available = products.filter((product) => priceOf(product) > 0)
   if (!available.length) return []
   const scored = available.map((product) => ({ product, score: scoreProduct(product, tokens) }))
   const matched = scored.filter((item) => item.score >= 10).map((item) => item.product)
   const pool = matched.length >= 4 ? matched : scored.map((item) => item.product)
+  if (hard && constraints.quantity) {
+    const plan = buildConstrainedPlan(budget, constraints, scored)
+    return plan ? [plan] : []
+  }
   const plan = buildLocalPlan(need, budget, pool, pool)
-  return plan ? [plan] : []
+  if (!plan) return []
+  if (hard && constraints.tiers && plan.tiers.length !== constraints.tiers) return []
+  return [plan]
 }
 
 async function requestAi(provider, body) {
@@ -293,7 +421,39 @@ async function requestAi(provider, body) {
   return response.json()
 }
 
-export async function planGift({ need, budget, products }) {
+function buildConflict(constraints, budget, products) {
+  const available = products.filter((product) => priceOf(product) > 0 && Math.floor(Number(product.stock) || 0) > 0)
+  const prices = available.map(priceOf)
+  const maxSpend = prices.length ? constraints.quantity * Math.max(...prices) : 0
+  const minSpend = prices.length ? constraints.quantity * Math.min(...prices) : 0
+  const reasons = []
+  if (!prices.length) reasons.push('商品库暂无有价且库存大于 0 的商品')
+  if (maxSpend < budget * 0.8) reasons.push(`按份数 ${constraints.quantity} 计，库存内最高单价也只能凑到 ${round2(maxSpend)} 元，低于预算下限 ${round2(budget * 0.8)} 元`)
+  if (minSpend > budget * 1.2) reasons.push(`按份数 ${constraints.quantity} 计，最低单价组合已达 ${round2(minSpend)} 元，超出预算上限 ${round2(budget * 1.2)} 元`)
+  if (constraints.tiers && available.length < constraints.tiers) reasons.push(`商品种类 ${available.length} 个，不足 ${constraints.tiers} 档奖项各占一个商品`)
+  return {
+    reasons,
+    requested: {
+      tiers: constraints.tiers || null,
+      quantity: constraints.quantity || null,
+      budgetMin: round2(budget * 0.8),
+      budgetMax: round2(budget * 1.2)
+    },
+    actual: { maxSpend: round2(maxSpend), minSpend: round2(minSpend), productCount: available.length }
+  }
+}
+
+export async function planGift({ need, budget, products, relaxed = false }) {
+  const constraints = parseConstraints(need)
+  const hard = Boolean(constraints.tiers || constraints.quantity) && !relaxed
+  if (hard && constraints.quantity) {
+    const conflict = buildConflict(constraints, budget, products)
+    const pricesOk = conflict.actual.productCount > 0 && conflict.actual.maxSpend >= budget * 0.8 && conflict.actual.minSpend <= budget * 1.2
+    const tiersOk = !constraints.tiers || conflict.actual.productCount >= constraints.tiers
+    if (!pricesOk || !tiersOk) {
+      return { source: 'none', model: '', plans: [], constraints, adjusted: false, conflict }
+    }
+  }
   const provider = readProvider()
   if (provider) {
     try {
@@ -304,10 +464,18 @@ export async function planGift({ need, budget, products }) {
             `${product.id}|${product.name}|${product.category || '未分类'}|${product.unit || '件'}|${priceOf(product)}|${Math.floor(Number(product.stock) || 0)}`
         )
         .join('\n')
+      const hardLines = hard
+        ? [
+            constraints.tiers ? `奖项等级数量必须恰好为 ${constraints.tiers} 档，禁止增删。` : '',
+            constraints.quantity ? `所有奖项的份数（qty）合计必须恰好为 ${constraints.quantity} 份。` : ''
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : ''
       const prompt = `你是门店礼品方案搭配助手。根据活动需求和预算，设计 2 个带奖项等级的礼品采购方案。
 活动需求：${need}
 总预算：${budget} 元（方案总金额必须控制在预算的 80%~120% 之间）
-
+${hardLines ? `硬性约束（优先级高于预算贴合度）：\n${hardLines}\n` : ''}
 可选商品（id|名称|分类|单位|单价|库存）：
 ${catalog}
 
@@ -359,15 +527,18 @@ ${catalog}
       if (!payload) throw new Error(`gift_ai_failed_${lastStatus}`)
       const message = payload?.choices?.[0]?.message || {}
       const raw = parseJson(message.content) || parseJson(message.reasoning_content)
-      const plans = normalizePlans(raw?.plans, products, budget)
+      const plans = normalizePlans(raw?.plans, products, budget, constraints, relaxed)
       if (plans.length) {
-        return { source: 'ai', model: payload.model || usedModel, plans }
+        return { source: 'ai', model: payload.model || usedModel, plans, constraints, adjusted: Boolean(relaxed && hard === false && (constraints.tiers || constraints.quantity)) }
       }
       console.warn('[gift-ai] 模型返回无法解析或超出预算范围，使用本地匹配')
     } catch (error) {
       console.error('[gift-ai] 模型匹配失败，使用本地匹配：', error?.message || error?.status || error?.name || 'Error')
     }
   }
-  const plans = localPlans(need, budget, products)
-  return { source: 'local', model: '', plans }
+  const plans = localPlans(need, budget, products, constraints, relaxed, hard)
+  if (!plans.length && hard) {
+    return { source: 'none', model: '', plans: [], constraints, adjusted: false, conflict: buildConflict(constraints, budget, products) }
+  }
+  return { source: 'local', model: '', plans, constraints, adjusted: Boolean(relaxed && (constraints.tiers || constraints.quantity)) }
 }

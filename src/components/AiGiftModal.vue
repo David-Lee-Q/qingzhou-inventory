@@ -15,10 +15,36 @@ const matching = ref(false)
 const error = ref('')
 const plans = ref([])
 const source = ref('')
+const constraints = ref(null)
+const conflict = ref(null)
+const adjusted = ref(false)
+const relaxed = ref(false)
 
 const sourceLabel = computed(() =>
   source.value === 'ai' ? 'AI 智能匹配结果' : '商品库智能匹配结果'
 )
+
+function checkChips(plan) {
+  const chips = []
+  if (constraints.value?.tiers) {
+    chips.push({ label: `${constraints.value.tiers} 档`, ok: plan.tiers.length === constraints.value.tiers })
+  }
+  if (constraints.value?.quantity) {
+    chips.push({ label: `${constraints.value.quantity} 份`, ok: plan.quantity === constraints.value.quantity })
+  }
+  chips.push({
+    label: '预算 80%~120%',
+    ok: plan.total >= plan.budget * 0.8 && plan.total <= plan.budget * 1.2
+  })
+  return chips
+}
+
+const conflictText = computed(() => {
+  const c = conflict.value
+  if (!c) return ''
+  if (Array.isArray(c.reasons) && c.reasons.length) return c.reasons.join('；')
+  return '当前商品库无法同时满足份数、档位与预算区间'
+})
 
 function close() {
   const island = islandOf(document.querySelector('.ai-island-mask'))
@@ -145,6 +171,10 @@ watch(
       error.value = ''
       plans.value = []
       source.value = ''
+      constraints.value = null
+      conflict.value = null
+      adjusted.value = false
+      relaxed.value = false
       matching.value = false
     } else {
       window.removeEventListener('keydown', onKey)
@@ -157,7 +187,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
 })
 
-async function matchPlans() {
+async function runMatch() {
   if (matching.value) return
   const text = need.value.trim()
   const amount = Number(budget.value)
@@ -172,16 +202,34 @@ async function matchPlans() {
   error.value = ''
   matching.value = true
   plans.value = []
+  conflict.value = null
   try {
-    const data = await api.post('/ai/gift-plan', { need: text, budget: amount })
+    const data = await api.post('/ai/gift-plan', { need: text, budget: amount, relaxed: relaxed.value })
     plans.value = data.plans || []
     source.value = data.source || 'local'
-    if (!plans.value.length) error.value = '暂未匹配到合适方案，换个描述试试'
+    constraints.value = data.constraints || null
+    adjusted.value = Boolean(data.adjusted)
+    conflict.value = data.conflict || null
+    if (!plans.value.length && !conflict.value) error.value = '暂未匹配到合适方案，换个描述试试'
   } catch (err) {
     error.value = err.message || '智能匹配失败，请稍后重试'
   } finally {
     matching.value = false
   }
+}
+
+function matchPlans() {
+  relaxed.value = false
+  return runMatch()
+}
+
+function acceptAdjust() {
+  relaxed.value = true
+  return runMatch()
+}
+
+function dismissConflict() {
+  conflict.value = null
 }
 </script>
 
@@ -236,6 +284,26 @@ async function matchPlans() {
 
             <p v-if="error" class="ai-error">{{ error }}</p>
 
+            <div v-if="conflict" class="ai-conflict">
+              <div class="ai-conflict-head">
+                <AppIcon name="alert" :size="15" />
+                <strong>无法在指定约束下匹配</strong>
+              </div>
+              <p class="ai-conflict-text">{{ conflictText }}</p>
+              <p class="ai-conflict-meta">
+                要求：{{ conflict.requested.tiers ? `${conflict.requested.tiers} 档 · ` : ''
+                }}{{ conflict.requested.quantity ? `${conflict.requested.quantity} 份 · ` : ''
+                }}金额 {{ money(conflict.requested.budgetMin) }}~{{ money(conflict.requested.budgetMax) }} 元；
+                按当前库存份数可凑上限 {{ money(conflict.actual.maxSpend) }} 元
+              </p>
+              <div class="ai-conflict-actions">
+                <button type="button" class="ai-conflict-btn primary" :disabled="matching" @click="acceptAdjust">
+                  自动调整并匹配
+                </button>
+                <button type="button" class="ai-conflict-btn" @click="dismissConflict">保持约束</button>
+              </div>
+            </div>
+
             <div v-if="matching" class="ai-loading">
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
               正在分析商品与预算…
@@ -243,6 +311,10 @@ async function matchPlans() {
 
             <div v-if="plans.length" class="ai-plans">
               <p class="ai-plans-meta">{{ sourceLabel }}</p>
+              <p v-if="adjusted" class="ai-adjust-note">
+                <AppIcon name="alert" :size="12" />
+                已按商品库实际情况自动调整档位/份数，请核对后再用于发放
+              </p>
               <article v-for="(plan, idx) in plans" :key="idx" class="ai-plan">
                 <header class="ai-plan-head">
                   <strong>{{ plan.title }}</strong>
@@ -251,6 +323,17 @@ async function matchPlans() {
                 <p class="ai-plan-sub">
                   预算 {{ money(plan.budget) }} · 共 {{ plan.quantity }} 件
                 </p>
+                <div class="ai-check-row">
+                  <span
+                    v-for="chip in checkChips(plan)"
+                    :key="chip.label"
+                    class="ai-chip"
+                    :class="chip.ok ? 'ok' : 'bad'"
+                  >
+                    <AppIcon :name="chip.ok ? 'check' : 'close'" :size="10" />
+                    {{ chip.label }}
+                  </span>
+                </div>
 
                 <div class="ai-tiers">
                   <section v-for="tier in plan.tiers" :key="tier.award" class="ai-tier">

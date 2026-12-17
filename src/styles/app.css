@@ -9569,6 +9569,111 @@ html[data-theme="black"] .rank-3 {
   color: rgba(230, 238, 250, 0.65);
 }
 
+.ai-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ai-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  border: 1px solid transparent;
+}
+
+.ai-chip.ok {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(74, 222, 128, 0.35);
+}
+
+.ai-chip.bad {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.4);
+}
+
+.ai-adjust-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 11px;
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+}
+
+.ai-conflict {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(248, 113, 113, 0.3);
+}
+
+.ai-conflict-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #fca5a5;
+}
+
+.ai-conflict-text {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: rgba(254, 226, 226, 0.85);
+}
+
+.ai-conflict-meta {
+  margin-top: 4px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: rgba(230, 238, 250, 0.55);
+}
+
+.ai-conflict-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ai-conflict-btn {
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  color: rgba(230, 238, 250, 0.8);
+  background: rgba(15, 23, 42, 0.4);
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.ai-conflict-btn:hover {
+  transform: translateY(-1px);
+  background: rgba(30, 41, 59, 0.6);
+}
+
+.ai-conflict-btn.primary {
+  border-color: rgba(96, 165, 250, 0.55);
+  color: #dbeafe;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.5), rgba(37, 99, 235, 0.35));
+}
+
+.ai-conflict-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 @media (max-width: 640px) {
   .ai-island-mask {
     padding: 10px 8px 24px;
