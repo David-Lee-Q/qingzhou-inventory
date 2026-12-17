@@ -77,7 +77,6 @@ async function matchPlans() {
     matching.value = false
   }
 }
-
 </script>
 
 <template>
@@ -91,7 +90,7 @@ async function matchPlans() {
               <span class="ai-island-orb"><AppIcon name="spark" :size="15" /></span>
               <div>
                 <strong>AI 选品</strong>
-                <span>说说活动需求和预算，帮你搭配礼品方案</span>
+                <span>按活动需求与预算设计奖项礼品方案</span>
               </div>
             </div>
             <button type="button" class="ai-island-close" aria-label="关闭" @click="close">
@@ -120,6 +119,7 @@ async function matchPlans() {
                 {{ matching ? '匹配中…' : '智能匹配' }}
               </button>
             </div>
+            <p class="ai-budget-hint">方案总金额将控制在预算的 80%~120% 之间</p>
 
             <p v-if="error" class="ai-error">{{ error }}</p>
 
@@ -135,11 +135,36 @@ async function matchPlans() {
                   <strong>{{ plan.title }}</strong>
                   <span class="ai-plan-total">{{ money(plan.total) }}</span>
                 </header>
-                <div class="ai-plan-items">
-                  <span v-for="item in plan.items" :key="item.product_id" class="ai-plan-item">
-                    {{ item.name }} ×{{ item.qty }}
-                  </span>
+                <p class="ai-plan-sub">
+                  预算 {{ money(plan.budget) }} · 共 {{ plan.quantity }} 件
+                </p>
+
+                <div class="ai-tiers">
+                  <section v-for="tier in plan.tiers" :key="tier.award" class="ai-tier">
+                    <div class="ai-tier-head">
+                      <span class="ai-tier-award">
+                        <AppIcon name="star" :size="11" />
+                        {{ tier.award }}
+                      </span>
+                      <span class="ai-tier-amount">{{ money(tier.amount) }} · {{ tier.quantity }} 件</span>
+                    </div>
+                    <div class="ai-tier-items">
+                      <div v-for="item in tier.items" :key="item.product_id" class="ai-tier-item">
+                        <span class="ai-tier-thumb">
+                          <img v-if="item.image" :src="item.image" :alt="item.name" loading="lazy" />
+                          <span v-else class="ai-tier-thumb-empty"><AppIcon name="image" :size="15" /></span>
+                        </span>
+                        <span class="ai-tier-info">
+                          <span class="ai-tier-name">{{ item.name }}</span>
+                          <span class="ai-tier-meta">
+                            ×{{ item.qty }} · {{ money(item.unit_price) }}/{{ item.unit }} · 小计 {{ money(item.subtotal) }}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                  </section>
                 </div>
+
                 <p class="ai-plan-reason">{{ plan.reason }}</p>
               </article>
             </div>

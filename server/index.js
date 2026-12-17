@@ -1381,7 +1381,7 @@ app.post('/api/ai/gift-plan', async (req, res) => {
   const ownerId = ownerOf(req)
   const products = db
     .prepare(
-      'SELECT id, name, sku, category, unit, stock, purchase_price, sale_price FROM products WHERE owner_id = ? AND active = 1 ORDER BY name LIMIT 200'
+      'SELECT id, name, sku, category, unit, stock, purchase_price, sale_price, images, image FROM products WHERE owner_id = ? AND active = 1 ORDER BY name LIMIT 200'
     )
     .all(ownerId)
   if (!products.length) return fail(res, '当前工作区暂无商品，无法匹配礼品方案', 404)
