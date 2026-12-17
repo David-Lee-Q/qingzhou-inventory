@@ -29,7 +29,8 @@ const navGroups = [
     label: '工作台',
     items: [
       { path: '/', label: '经营总览', icon: 'dashboard', tour: 'nav-dashboard' },
-      { path: '/orders', label: '开单中心', icon: 'cart', tour: 'nav-orders' }
+      { path: '/orders', label: '开单中心', icon: 'cart', tour: 'nav-orders' },
+      { path: '/selection', label: '选品中心', icon: 'star' }
     ]
   },
   {
@@ -50,6 +51,7 @@ const navGroups = [
 const pageHints = {
   '/': '库存、销售与预警一屏掌握',
   '/orders': '语音开单，一站式完成出入库',
+  '/selection': '收藏礼品方案，自主搭配核算成本',
   '/products': '维护商品档案与安全库存',
   '/inventory': '库存数量、货值与预警实时掌握',
   '/ledger': '每一笔出入库都可追溯',

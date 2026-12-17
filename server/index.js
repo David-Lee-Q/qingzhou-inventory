@@ -1398,6 +1398,107 @@ app.post('/api/ai/gift-plan', async (req, res) => {
   }
 })
 
+function readPlanTiers(rawTiers) {
+  const tiers = []
+  for (const rawTier of Array.isArray(rawTiers) ? rawTiers : []) {
+    const items = []
+    for (const rawItem of Array.isArray(rawTier?.items) ? rawTier.items : []) {
+      const qty = Number(rawItem?.qty)
+      const unitPrice = Number(rawItem?.unit_price)
+      if (!Number.isFinite(qty) || qty <= 0) continue
+      if (!Number.isFinite(unitPrice) || unitPrice < 0) continue
+      items.push({
+        product_id: Number(rawItem?.product_id) || 0,
+        name: String(rawItem?.name || '').trim().slice(0, 60) || '未命名商品',
+        category: String(rawItem?.category || '').trim().slice(0, 30),
+        unit: String(rawItem?.unit || '件').trim().slice(0, 6) || '件',
+        image: String(rawItem?.image || '').trim().slice(0, 300),
+        qty,
+        unit_price: Math.round(unitPrice * 100) / 100,
+        subtotal: Math.round(unitPrice * qty * 100) / 100
+      })
+      if (items.length >= 6) break
+    }
+    if (!items.length) continue
+    tiers.push({
+      award: String(rawTier?.award || '').trim().slice(0, 16) || `奖项${tiers.length + 1}`,
+      amount: Math.round(items.reduce((sum, item) => sum + item.subtotal, 0) * 100) / 100,
+      quantity: items.reduce((sum, item) => sum + item.qty, 0),
+      items
+    })
+    if (tiers.length >= 8) break
+  }
+  return tiers
+}
+
+app.get('/api/gift-plans', (req, res) => {
+  const ownerId = ownerOf(req)
+  const rows = db
+    .prepare('SELECT * FROM gift_plans WHERE owner_id = ? ORDER BY created_at DESC, id DESC LIMIT 200')
+    .all(ownerId)
+  const items = rows.map((row) => {
+    let tiers = []
+    try {
+      tiers = JSON.parse(row.tiers || '[]')
+    } catch {
+      tiers = []
+    }
+    return {
+      id: row.id,
+      title: row.title,
+      reason: row.reason,
+      need: row.need,
+      budget: row.budget,
+      total: row.total,
+      quantity: row.quantity,
+      source: row.source,
+      tiers,
+      created_at: row.created_at
+    }
+  })
+  ok(res, { items })
+})
+
+app.post('/api/gift-plans', (req, res) => {
+  const ownerId = ownerOf(req)
+  const tiers = readPlanTiers(req.body?.tiers)
+  if (!tiers.length) return fail(res, '方案至少需要一个奖项和商品')
+  const total = Math.round(tiers.reduce((sum, tier) => sum + tier.amount, 0) * 100) / 100
+  const quantity = tiers.reduce((sum, tier) => sum + tier.quantity, 0)
+  const title = String(req.body?.title || '').trim().slice(0, 30) || `${tiers.length}档奖项方案`
+  const reason = String(req.body?.reason || '').trim().slice(0, 80)
+  const need = String(req.body?.need || '').trim().slice(0, 300)
+  const budget = Number(req.body?.budget) || 0
+  const source = req.body?.source === 'manual' ? 'manual' : 'ai'
+  const now = nowISO()
+  const result = db
+    .prepare(
+      'INSERT INTO gift_plans (owner_id, title, reason, need, budget, total, quantity, source, tiers, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .run(ownerId, title, reason, need, budget, total, quantity, source, JSON.stringify(tiers), now, now)
+  ok(res, {
+    id: Number(result.lastInsertRowid),
+    title,
+    reason,
+    need,
+    budget,
+    total,
+    quantity,
+    source,
+    tiers,
+    created_at: now
+  })
+})
+
+app.delete('/api/gift-plans/:id', (req, res) => {
+  const ownerId = ownerOf(req)
+  const id = Number(req.params.id)
+  if (!Number.isFinite(id) || id <= 0) return fail(res, '记录不存在', 404)
+  const result = db.prepare('DELETE FROM gift_plans WHERE id = ? AND owner_id = ?').run(id, ownerId)
+  if (!result.changes) return fail(res, '记录不存在或无权限', 404)
+  ok(res, { id })
+})
+
 app.post('/api/voice/parse', async (req, res) => {
   const text = String(req.body?.text || '').trim().slice(0, 500)
   if (!text) return fail(res, '请提供语音识别文本')

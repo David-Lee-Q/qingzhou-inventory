@@ -27,6 +27,12 @@ const routes = [
     meta: { title: '开单中心', icon: 'cart' }
   },
   {
+    path: '/selection',
+    name: 'selection',
+    component: () => import('./views/SelectionCenterView.vue'),
+    meta: { title: '选品中心', icon: 'star' }
+  },
+  {
     path: '/inventory',
     name: 'inventory',
     component: () => import('./views/InventoryView.vue'),

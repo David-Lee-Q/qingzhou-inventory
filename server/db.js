@@ -166,6 +166,23 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_records_created ON records(created_at);
   CREATE INDEX IF NOT EXISTS idx_records_product ON records(product_id);
   CREATE INDEX IF NOT EXISTS idx_records_type ON records(type);
+
+  CREATE TABLE IF NOT EXISTS gift_plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL,
+    reason TEXT DEFAULT '',
+    need TEXT DEFAULT '',
+    budget REAL NOT NULL DEFAULT 0,
+    total REAL NOT NULL DEFAULT 0,
+    quantity REAL NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'ai',
+    tiers TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_gift_plans_owner ON gift_plans(owner_id, created_at);
 `)
 
 export function hashPassword(password) {

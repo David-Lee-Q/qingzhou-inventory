@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '../lib/api'
 import { money } from '../lib/format'
+import { toast } from '../store'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps({
@@ -128,6 +129,38 @@ function collapseAnim(island) {
 
 const morphing = ref(false)
 const ready = ref(false)
+const savedKeys = ref([])
+const savingKey = ref('')
+
+function planKey(plan) {
+  return `${plan.title}|${plan.total}`
+}
+
+function isSaved(plan) {
+  return savedKeys.value.includes(planKey(plan))
+}
+
+async function savePlan(plan) {
+  const key = planKey(plan)
+  if (isSaved(plan) || savingKey.value) return
+  savingKey.value = key
+  try {
+    await api.post('/gift-plans', {
+      title: plan.title,
+      reason: plan.reason,
+      need: need.value.trim(),
+      budget: plan.budget,
+      source: source.value === 'ai' ? 'ai' : 'manual',
+      tiers: plan.tiers
+    })
+    savedKeys.value = [...savedKeys.value, key]
+    toast('方案已收藏到选品中心')
+  } catch (err) {
+    toast(err.message || '收藏失败', 'error')
+  } finally {
+    savingKey.value = ''
+  }
+}
 
 function enter(el, done) {
   const island = islandOf(el)
@@ -166,6 +199,7 @@ watch(
       source.value = ''
       constraints.value = null
       conflict.value = null
+      savedKeys.value = []
       adjusted.value = false
       relaxed.value = false
       matching.value = false
@@ -316,6 +350,16 @@ function dismissConflict() {
                 <header class="ai-plan-head">
                   <strong>{{ plan.title }}</strong>
                   <span class="ai-plan-total">{{ money(plan.total) }}</span>
+                  <button
+                    type="button"
+                    class="ai-plan-save"
+                    :class="{ saved: isSaved(plan) }"
+                    :disabled="isSaved(plan) || savingKey === planKey(plan)"
+                    @click="savePlan(plan)"
+                  >
+                    <AppIcon :name="isSaved(plan) ? 'check' : 'star'" :size="12" />
+                    {{ isSaved(plan) ? '已收藏' : '收藏' }}
+                  </button>
                 </header>
                 <p class="ai-plan-sub">
                   预算 {{ money(plan.budget) }} · 共 {{ plan.quantity }} 件
